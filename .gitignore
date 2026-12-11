@@ -1,0 +1,28 @@
+# Python environment (6 GB - never commit)
+venv/
+__pycache__/
+*.py[cod]
+.Python
+
+# Build artifacts
+build/
+build-cmake/
+*.o
+*.so
+
+# Runtime outputs (regenerated every run)
+data/clahe_output.jpg
+data/detection_result.jpg
+runs/
+*.log
+
+# Frame ring buffer (tmpfs at runtime)
+/dev/shm/edge_ai/
+
+# Editor / OS
+.vscode/browse.vc.db*
+.DS_Store
+
+# Secrets - WhatsApp API tokens etc.
+.env
+config/secrets.yaml
