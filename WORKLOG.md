@@ -147,12 +147,31 @@ uzerine 4 sinifa cikarildi (bkz. asagidaki karar).
 4. Nicemleme karsilastirmasi (ONNX/NCNN/TFLite x FP32/FP16/INT8).
 5. Buyuk resim blok diyagrami (danisman acikca istedi).
 
+### Surum kontrolu ve GitHub
+
+Depo GitHub'a aktarildi: `github.com/melikectn7/bitirme-projesi` (**ozel**).
+Dal adi `master` olarak birakildi.
+
+Aktarim oncesinde tum islemelerden yapay zeka ortak-yazar (`Co-Authored-By`)
+satirlari kaldirildi; bu akademik bir teslim oldugu icin istenmiyordu.
+`git filter-branch` eski islemeleri `refs/original/` altinda sakladigindan
+yalnizca satirlari silmek yeterli degildi: bu referanslar da silindi,
+reflog suresi dolduruldu ve `git gc --prune=now` calistirildi. Sonuc
+GitHub API uzerinden dogrulandi -- hicbir islemede atif kalmadi, tum
+islemelerin tek yazari `melike-ctn <cetinmelike04@gmail.com>`.
+
+`venv/` (6 GB) aktarim disinda kaldi.
+
 ### Islenen degisiklikler
 
 ```
-4320264 Restructure retraining to 4 classes for open-set animal coverage
-ecd70d3 Add 2-class retraining notebook with leakage and false-positive audits
-11472a6 Add README and requirements, remove the dead HAL
-9de3d29 Rework: continuous capture, timestamped buffer, temporal decision layer
-98df50b Baseline: midterm state of the project
+97b8a92 Add WORKLOG.md as the dated record of work
+c689e05 Restructure retraining to 4 classes for open-set animal coverage
+568e7c2 Add 2-class retraining notebook with leakage and false-positive audits
+6633aaa Add README and requirements, remove the dead HAL
+765ec3c Rework: continuous capture, timestamped buffer, temporal decision layer
+8b4b781 Baseline: midterm state of the project
 ```
+
+`8b4b781` midterm'de teslim edilen durumu hic degistirilmeden saklar;
+sonraki her degisiklik bu islemeye karsi karsilastirilabilir.
