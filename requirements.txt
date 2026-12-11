@@ -1,0 +1,10 @@
+# Calisma zamani (Raspberry Pi 5 dahil) -- PyTorch GEREKMEZ
+numpy>=1.26
+opencv-python>=4.9
+onnxruntime>=1.17
+pygame>=2.5
+
+# Yalnizca egitim ve ONNX disa aktarma (offline, gelistirme makinesi)
+# Raspberry Pi'ye KURULMAZ:
+#   ultralytics>=8.3
+#   torch>=2.2
