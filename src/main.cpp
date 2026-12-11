@@ -1,98 +1,145 @@
 #include <iostream>
+#include <fstream>
+#include <csignal>
 #include <chrono>
-#include <cmath>
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <unistd.h>
+#include <atomic>
 #include <opencv2/opencv.hpp>
 #include <nlohmann/json.hpp>
-#include "hardware_interface.hpp"
+
+#include "frame_source.hpp"
+#include "frame_buffer.hpp"
+#include "ipc_client.hpp"
 
 using json = nlohmann::json;
-const char* SOCKET_PATH = "/tmp/edge_ai.sock";
 
-cv::Mat applyCLAHE(const cv::Mat& inputFrame) {
-    cv::Mat labImg, result;
-    cv::cvtColor(inputFrame, labImg, cv::COLOR_BGR2Lab);
-    std::vector<cv::Mat> labPlanes(3);
-    cv::split(labImg, labPlanes);
+namespace {
+std::atomic<bool> g_running{true};
+void onSignal(int) { g_running = false; }
 
-    cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(2.0, cv::Size(8, 8));
-    clahe->apply(labPlanes[0], labPlanes[0]);
-
-    cv::merge(labPlanes, labImg);
-    cv::cvtColor(labImg, result, cv::COLOR_Lab2BGR);
-    return result;
+/** CLAHE: varsayilan olarak kapali. Yalnizca ablasyon calismasi icin acilir. */
+cv::Mat applyCLAHE(const cv::Mat& in, double clip, int grid) {
+    cv::Mat lab, out;
+    cv::cvtColor(in, lab, cv::COLOR_BGR2Lab);
+    std::vector<cv::Mat> planes(3);
+    cv::split(lab, planes);
+    cv::createCLAHE(clip, cv::Size(grid, grid))->apply(planes[0], planes[0]);
+    cv::merge(planes, lab);
+    cv::cvtColor(lab, out, cv::COLOR_Lab2BGR);
+    return out;
 }
+}  // namespace
 
-int main() {
-    // Simulasyon modu: false | Hazir donanima (Raspberry Pi) gecildiginde: true
-    HardwareInterface hal(false, 17);
+int main(int argc, char** argv) {
+    std::string config_path = (argc > 1) ? argv[1] : "config/system.json";
 
-    std::cout << "==================================================================" << std::endl;
-    std::cout << "[C++ EDGE CORE] Otonom Vahsi Hayvan Algilama ve Akustik Caydirma" << std::endl;
-    std::cout << "==================================================================" << std::endl;
-
-    std::string input;
-    while (true) {
-        std::cout << "\n[IDLE MODU] PIR Kesmesi Simulasyonu Secin:" << std::endl;
-        std::cout << "  [1] Yaban Domuzu - Sus scrofa (data/wild_boar.jpg)" << std::endl;
-        std::cout << "  [2] Kizil Tilki - Vulpes vulpes (data/fox.jpg)" << std::endl;
-        std::cout << "  [3] Sahte Alarm / Insan-Arac (data/test_frame.jpg)" << std::endl;
-        std::cout << "  [4] Test Videosundan Kare Yakala (data/test_videos/*.mp4)" << std::endl;
-        std::cout << "  [q] Cikis" << std::endl;
-        std::cout << "Seciminiz: ";
-        if (!std::getline(std::cin, input) || input == "q") break;
-
-        if (!hal.waitForPIRInterrupt(input)) continue;
-
-        cv::Mat raw_frame = hal.captureFrame(input);
-        if (raw_frame.empty()) {
-            std::cerr << "Hata: Kaynak okunamadi!" << std::endl;
-            continue;
-        }
-
-        cv::Mat frame;
-        cv::resize(raw_frame, frame, cv::Size(640, 480));
-
-        auto t_start = std::chrono::high_resolution_clock::now();
-        std::cout << "\n[PIR INTERRUPT] Hareket Algilandi. CLAHE ve Cikarim Baslatiliyor..." << std::endl;
-
-        cv::Mat enhanced = applyCLAHE(frame);
-        cv::imwrite("data/clahe_output.jpg", enhanced);
-        auto t_clahe = std::chrono::high_resolution_clock::now();
-
-        int sock = socket(AF_UNIX, SOCK_STREAM, 0);
-        struct sockaddr_un addr{};
-        addr.sun_family = AF_UNIX;
-        strncpy(addr.sun_path, SOCKET_PATH, sizeof(addr.sun_path) - 1);
-
-        if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) == -1) {
-            std::cerr << "[HATA] Python servisi calismiyor." << std::endl;
-            close(sock);
-            continue;
-        }
-
-        json req = {{"event", "PIR_INTERRUPT"}, {"image_path", "data/clahe_output.jpg"}, {"scenario", input}};
-        std::string req_str = req.dump();
-        send(sock, req_str.c_str(), req_str.size(), 0);
-
-        char buffer[1024] = {0};
-        int bytes = recv(sock, buffer, sizeof(buffer) - 1, 0);
-        close(sock);
-
-        auto t_end = std::chrono::high_resolution_clock::now();
-        double clahe_ms = std::chrono::duration<double, std::milli>(t_clahe - t_start).count();
-        double total_ms = std::chrono::duration<double, std::milli>(t_end - t_start).count();
-
-        if (bytes > 0) {
-            json resp = json::parse(buffer);
-            resp["cpp_clahe_ms"] = std::round(clahe_ms * 100.0) / 100.0;
-            resp["total_end_to_end_latency_ms"] = std::round(total_ms * 100.0) / 100.0;
-            resp["meets_800ms_target"] = (total_ms <= 800.0);
-
-            std::cout << "[TELEMETRI & AKUSTIK KARAR CIKTISI]:\n" << resp.dump(4) << std::endl;
-        }
+    std::ifstream cf(config_path);
+    if (!cf) {
+        std::cerr << "Yapilandirma dosyasi okunamadi: " << config_path << std::endl;
+        return 1;
     }
+    json cfg;
+    try {
+        cf >> cfg;
+    } catch (const std::exception& e) {
+        std::cerr << "Yapilandirma JSON hatasi: " << e.what() << std::endl;
+        return 1;
+    }
+
+    std::signal(SIGINT, onSignal);
+    std::signal(SIGTERM, onSignal);
+
+    const auto& src = cfg["source"];
+    FrameSource source(src["type"], src["device"], src["file_path"],
+                       src["width"], src["height"], src["loop_file"]);
+    if (!source.open()) return 1;
+
+    FrameBuffer buffer(cfg["buffer"]["dir"], cfg["buffer"]["capacity"],
+                       cfg["buffer"]["jpeg_quality"]);
+    if (!buffer.init()) return 1;
+
+    IpcClient ipc(cfg["ipc"]["socket_path"]);
+
+    const int  nth          = cfg["sampling"]["process_every_nth_frame"];
+    const size_t win_size   = cfg["window"]["size"];
+    const size_t win_stride = cfg["window"]["stride"];
+    const bool clahe_on     = cfg["preprocess"]["clahe_enabled"];
+    const double clahe_clip = cfg["preprocess"]["clahe_clip_limit"];
+    const int clahe_grid    = cfg["preprocess"]["clahe_grid_size"];
+
+    std::cout << "==================================================================\n"
+              << "[C++ EDGE CORE] Otonom Vahsi Hayvan Algilama ve Akustik Caydirma\n"
+              << "==================================================================\n"
+              << "Kaynak        : " << source.describe() << "\n"
+              << "Ornekleme     : her " << nth << " karede 1\n"
+              << "Halka tampon  : " << cfg["buffer"]["dir"].get<std::string>()
+              << " (" << cfg["buffer"]["capacity"].get<size_t>() << " yuva)\n"
+              << "Analiz penc.  : " << win_size << " kare / " << win_stride << " adim\n"
+              << "CLAHE         : " << (clahe_on ? "ACIK (ablasyon)" : "KAPALI") << "\n"
+              << "Durdurmak icin Ctrl-C.\n" << std::endl;
+
+    uint64_t captured = 0, sampled = 0, windows = 0;
+    size_t since_dispatch = 0;
+    cv::Mat frame;
+
+    while (g_running) {
+        if (!source.read(frame)) {
+            std::cerr << "[EDGE] Kaynak tukendi veya okunamadi." << std::endl;
+            break;
+        }
+        ++captured;
+
+        // --- Isleme frekansinin dusurulmesi (frame skipping) ---
+        if (captured % static_cast<uint64_t>(nth) != 0) continue;
+
+        cv::Mat staged = clahe_on ? applyCLAHE(frame, clahe_clip, clahe_grid) : frame;
+        if (!buffer.push(staged)) continue;
+        ++sampled;
+        ++since_dispatch;
+
+        // --- Pencere tabanli analiz tetiklemesi ---
+        if (buffer.size() < win_size || since_dispatch < win_stride) continue;
+        since_dispatch = 0;
+
+        auto win = buffer.window(win_size);
+        json frames = json::array();
+        for (const auto& f : win) {
+            frames.push_back({{"seq", f.seq},
+                              {"ts_mono_ms", f.ts_mono_ms},
+                              {"ts_wall", f.ts_wall},
+                              {"path", f.path}});
+        }
+
+        json req = {{"type", "ANALYZE_WINDOW"},
+                    {"window_id", windows},
+                    {"clahe_applied", clahe_on},
+                    {"frames", frames}};
+
+        auto t0 = std::chrono::steady_clock::now();
+        std::string reply;
+        if (!ipc.request(req.dump(), reply)) {
+            std::cerr << "[EDGE] Pencere " << windows << " analiz edilemedi." << std::endl;
+            ++windows;
+            continue;
+        }
+        double rtt_ms = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - t0).count();
+
+        try {
+            json resp = json::parse(reply);
+            resp["window_id"] = windows;
+            resp["edge_round_trip_ms"] = std::round(rtt_ms * 100.0) / 100.0;
+            resp["frames_captured"] = captured;
+            resp["frames_sampled"] = sampled;
+            std::cout << resp.dump(2) << std::endl;
+        } catch (const std::exception& e) {
+            std::cerr << "[EDGE] Yanit ayristirilamadi: " << e.what() << std::endl;
+        }
+        ++windows;
+    }
+
+    source.release();
+    std::cout << "\n[EDGE] Durduruldu. Yakalanan: " << captured
+              << " kare, orneklenen: " << sampled
+              << ", analiz edilen pencere: " << windows << std::endl;
     return 0;
 }
