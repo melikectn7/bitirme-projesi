@@ -13,6 +13,8 @@ build-cmake/
 # Runtime outputs (regenerated every run)
 data/clahe_output.jpg
 data/detection_result.jpg
+data/alerts.jsonl
+models/*.zip
 runs/
 *.log
 

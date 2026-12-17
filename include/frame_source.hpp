@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <iostream>
 #include <opencv2/opencv.hpp>
@@ -60,10 +62,16 @@ public:
                 return false;
             }
         }
-        // Olcek kucultme kaynakta yapilir: 4K cozunurluk RPi 5'te tek basina
-        // kare basina ~35 ms tuketir ve butceyi yer.
-        if (raw.cols != width_ || raw.rows != height_) {
-            cv::resize(raw, out, cv::Size(width_, height_));
+        // En-boy oranini koruyarak kaynakta olcek kucultme:
+        // 4K (16:9) videoyu 640x480 (4:3) icine sikistirip geometriyi bozmak yerine
+        // en fazla (width_ x height_) siniri icinde oran koruyarak (orn. 640x360)
+        // kucultur; YOLO letterbox kalan dolguyu bozulmasiz ekler.
+        if (raw.cols > width_ || raw.rows > height_) {
+            double scale = std::min(static_cast<double>(width_) / raw.cols,
+                                    static_cast<double>(height_) / raw.rows);
+            int nw = std::max(1, static_cast<int>(std::lround(raw.cols * scale)));
+            int nh = std::max(1, static_cast<int>(std::lround(raw.rows * scale)));
+            cv::resize(raw, out, cv::Size(nw, nh), 0, 0, cv::INTER_LINEAR);
         } else {
             out = raw;
         }

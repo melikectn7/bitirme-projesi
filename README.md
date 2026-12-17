@@ -2,11 +2,14 @@
 
 Mersin Universitesi, Bilgisayar Muhendisligi bitirme projesi.
 
-Tarim alanlarini yaban domuzu (*Sus scrofa*) ve kizil tilki (*Vulpes vulpes*)
-gibi yabani hayvanlardan korumayi amaclayan, Edge AI tabanli bir algilama ve
-akustik caydirma sistemi.
+Tarim alanlarini yaban domuzu (*Sus scrofa*), kizil tilki (*Vulpes vulpes*)
+ve diger yaban hayvanlarindan korumayi, ciftlik hayvanlarini ve insanlari
+ise guvenle ayirt etmeyi amaclayan Edge AI (Raspberry Pi 5 hedefli) tabanli
+bir algilama, risk skorlama, bildirim ve akustik caydirma sistemi.
 
 ## Mimari
+
+Detayli vektor blok diyagrami: [docs/architecture_diagram.svg](docs/architecture_diagram.svg) | [docs/architecture_diagram.md](docs/architecture_diagram.md)
 
 ```
 surekli kamera  ->  kare ornekleme  ->  zaman damgali halka tampon (tmpfs)
@@ -15,21 +18,28 @@ surekli kamera  ->  kare ornekleme  ->  zaman damgali halka tampon (tmpfs)
                                       pencere halinde analiz istegi
                                       (UNIX soket, uzunluk onekli)
                                                    v
-                              iki ONNX modeli, penceredeki TUM kareler
-                              (Sus scrofa ozel modeli + COCO yolov8n)
+                              kayan pencere onbellegi (~2x hizlanma)
                                                    |
                                                    v
-                        ZAMANSAL KARAR KATMANI  (YOLO hattina mudahale)
-                        IoU ile iz eslestirme -> iz basina kanit birikimi
+                              iki ONNX modeli (PyTorch'suz calisma zamani)
+                              - Ozel 4-Sinif YOLOv8n + Secici ROI Dogrulama
+                                (Sus scrofa | Vulpes vulpes | Diger | Ciftlik)
+                              - COCO YOLOv8n (insan/arac guvenlik filtresi)
                                                    |
                                                    v
-                     karar  ->  akustik caydirma (aliskanlik karsiti dizilim)
+                        ZAMANSAL KARAR KATMANI (kaynak-bazli IoU izleri)
+                                                   |
+                                                   v
+                        TEHDIT / RISK SKORLAMA (0-100, 5 bilesenli)
+                               |                                |
+                               v                                v
+                  akustik caydirma                 asenkron ciftci bildirimi
+              (aliskanlik karsiti dizilim)     (Telegram / WhatsApp + alerts.jsonl)
 ```
 
 Karar **tek bir kareden degil**, bir pencere boyunca biriken kanittan verilir.
-Gerekce olcumludur: bu modelde tek kare guveni ayirt edici degildir (gercek
-yaban domuzu 0.63, tilki goruntusu 0.92, insan+otobus sahnesi 0.74) ve tek
-kareden alinan hicbir esik bu uc degeri birbirinden ayiramaz.
+Ek olarak belirsiz veya kalabalik sahnelerde **Secici Iki Asamali ROI Dogrulama**
+uygulanarak baglam onyargisi giderilir (7 ozneli coklu tur sahnesinde `4/7 -> 7/7`).
 
 ## Kurulum
 
@@ -41,48 +51,68 @@ cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release
 cmake --build build-cmake -j4
 ```
 
-Calisma zamani **PyTorch gerektirmez** (numpy + OpenCV + ONNX Runtime).
-PyTorch ve Ultralytics yalnizca egitim ve ONNX disa aktarma icin, gelistirme
-makinesinde gereklidir. Bu ayrim Raspberry Pi 5 tasinabilirligi icindir.
+Calisma zamani **PyTorch gerektirmez** (`numpy` + `opencv-python` + `onnxruntime` + `pygame`).
+PyTorch ve Ultralytics yalnizca egitim ve ONNX disa aktarma icin (offline)
+gereklidir. Bildirim modulu ek paket gerektirmez (Python standart kutuphanesi).
 
 ## Calistirma
 
-Iki surec, iki terminal:
+### 1. Uctan Uca Sistem (C++ Cekirdegi + Python Servisi)
+
+Iki terminal:
 
 ```bash
-# 1) Cikarim ve karar servisi
+# Terminal 1: Cikarim, karar, risk, bildirim ve akustik servisi
 venv/bin/python scripts/acoustic_daemon.py
 
-# 2) C++ kenar cekirdegi
+# Terminal 2: C++ kenar cekirdegi (video dosyasi)
 ./build-cmake/caydirma_core
 ```
 
-Durdurmak icin Ctrl-C.
+Canli webcam ile calistirmak icin hazir `config/webcam.json` kullanilabilir:
+
+```bash
+venv/bin/python scripts/acoustic_daemon.py config/webcam.json
+./build-cmake/caydirma_core config/webcam.json
+```
+
+### 2. Canli Gorsel Demo Arayuzu (Sunum / Juri HUD)
+
+```bash
+# Laptop kamerasi ile canli demo
+venv/bin/python scripts/live_demo.py --source webcam
+
+# 7 ozneli sahnede 'r' tusuyla canli ROI ablasyon demosu
+venv/bin/python scripts/live_demo.py --source data/test_7subjects_scene.jpg --no-audio --no-notify
+```
+
+### 3. Telegram / WhatsApp Bildirimi
+
+```bash
+cp .env.example .env
+# .env icine TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID (veya WHATSAPP_*) yazin.
+```
+
+`.env` `.gitignore` icindedir; anahtar tanimli degilse sistem yerel
+`data/alerts.jsonl` gunlugune kayit duserek sorunsuz calisir.
 
 ## Yapilandirma
 
 Tum ayarlar `config/system.json` icindedir ve hem C++ hem Python tarafindan
 okunur. **Donanim degisimi yalnizca `source` bolumunu etkiler:**
 
-```jsonc
-"source": {
-  "type": "v4l2",            // gercek kamera (laptop webcam VEYA RPi kamera modulu)
-  "device": "/dev/video0",
-  "file_path": "data/test_videos/...mp4",   // type="file" ise tekrarlanabilir test
-  "width": 640, "height": 480
-}
-```
-
-Diger onemli bolumler:
-
 | Bolum | Ne yapar |
 |---|---|
-| `sampling.process_every_nth_frame` | Isleme frekansini dusurur (frame skipping) |
-| `buffer` | tmpfs halka tamponun konumu ve kapasitesi |
-| `window.size` / `window.stride` | Analiz penceresi boyutu ve kayma adimi |
-| `temporal` | Iz eslestirme ve kanit nitelik esikleri |
+| `source` | `v4l2` (gercek kamera) veya `file` (tekrarlanabilir video), oran-korumali boyutlandirma |
+| `sampling.process_every_nth_frame` | Isleme frekansini dusurur (`1/N` kare atlama) |
+| `buffer` | tmpfs halka tamponun konumu ve kapasitesi (48 yuva) |
+| `window.size` / `window.stride` | Analiz penceresi boyutu (12) ve kayma adimi (6) |
+| `detection` | 4 sinifli ONNX modeli (`fp32`/`fp16`/`int8`), `cross_class_iou`, `roi_refinement` |
+| `temporal` | Kaynak-bazli IoU iz eslestirme ve kanit nitelik esikleri |
+| `risk` | 0-100 risk skorlama esikleri (`deter_other_wildlife_min_risk`, `herd_threat_min_score`) |
+| `notifications` | Kanal (`auto`/`telegram`/`whatsapp`/`local_log`), 30 s cooldown, asenkron gonderim |
 | `preprocess.clahe_enabled` | Varsayilan **kapali**; yalnizca ablasyon icin |
-| `deterrence.cooldown_seconds` | Ardisik caydirmalar arasi bekleme |
+| `deterrence.cooldown_seconds` | Ardisik caydirmalar arasi bekleme (10 s) |
 
 ## Dogrulama
 
@@ -90,21 +120,23 @@ Diger onemli bolumler:
 venv/bin/python scripts/validate_decisions.py
 ```
 
-Dort karar yolunu da sinar ve **karari degil, turu de** dogrular.
+Dort karar yolunu da sinar ve hem karari hem turu hem de risk skorunu dogrular.
+Mevcut durum: **4/4 gecti** (COCO tilki vekili ve COCO ciftlik kurali **kapali**;
+4 sinifli ozel model yerel siniflariyla dogrudan karar verir):
 
-Mevcut durum: **3/4**. `fox.jpg` hala `sus_scrofa` olarak tanimlaniyor; ozel
-egitilmis model ayirt edici degil (tilki goruntusunde 0.79 ile atesliyor).
-Bu basarisizlik bilerek gorunur birakilmistir ve yeniden egitimin hedefidir.
+| Girdi | Karar | Tur | Ort. Guven | Kalicilik | Risk | Sonuc |
+|---|---|---|---:|---:|---|---|
+| `wild_boar.jpg` | `WILDLIFE_DETECTED` | `sus_scrofa` | 0.828 | 1.00 | 76 (HIGH) | GECTI |
+| `fox.jpg` | `WILDLIFE_DETECTED` | `vulpes_vulpes` | 0.690 | 1.00 | 64 (HIGH) | GECTI |
+| `test_frame.jpg` | `FALSE_ALARM_FILTERED` | — | 0.885 | 1.00 | 0 (NONE) | GECTI |
+| Keci surusu videosu | `LIVESTOCK_PROTECTED` | — | 0.762 | 0.67 | 0 (NONE) | GECTI |
 
-## Bilinen sinirliliklar
+## Bilinen Sinirliliklar
 
-- **Tilki icin egitilmis model yoktur.** COCO'nun `dog`/`cat` siniflari gecici
-  vekil olarak kullanilir ve ciktida `provisional_proxy` olarak isaretlenir.
-- **Ozel model ayirt edici degil.** Elimizdeki tek test videosu bir keci
-  surusudur ve model bu keciler uzerinde 0.93'e varan guvenle her karede
-  atesler. Tutarli hatali pozitifler zamansal birikimle elenmez; bu nedenle
-  COCO tabanli ciftlik hayvani korumasi eklenmistir.
-- **Raspberry Pi 5 olcumleri henuz yoktur.** Gecikme sayilari x86 uzerinde
-  alinmistir. Olcum kosumu donanim geldiginde ayni komutla calisir.
+- **Raspberry Pi 5 olcumleri henuz yoktur.** Tum gecikme sayilari x86 CPU
+  uzerinde alinmistir; donanim geldiginde ayni kod ve `config/system.json`
+  ile dogrudan olculur.
 - `sounds/` icindeki uc `.wav` dosyasi 1.0 saniyelik yer tutucu tonlardir.
-  44.1 kHz ornekleme ile "ultrasonik" icerik uretilemez (Nyquist siniri).
+  44.1 kHz ornekleme ile ultrasonik (>20 kHz) icerik uretilemez (Nyquist siniri).
+- Proje basligindaki "Multi-Sensor Fusion" ifadesi mevcut tek-sensorlu (surekli
+  kamera) mimariyle hizalanmalidir (danismanla netlestirilmeli).

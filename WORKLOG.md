@@ -175,3 +175,108 @@ c689e05 Restructure retraining to 4 classes for open-set animal coverage
 
 `8b4b781` midterm'de teslim edilen durumu hic degistirilmeden saklar;
 sonraki her degisiklik bu islemeye karsi karsilastirilabilir.
+
+
+---
+
+## 2026-12-14 (Pazar) -- Kod Iyilesirmeleri ve 4 Sinifli Ilk Yeniden Egitim
+
+### Yapilanlar (1. Adim -- Cekirdek ve ONNX Hatti Iyilesirmeleri)
+
+- `scripts/onnx_detector.py`: FP16 girdi tensörü otomatik algilama (`float16`/`float32`)
+  ve sinif bazli NMS (`cv2.dnn.NMSBoxesBatched`) eklendi.
+- `scripts/temporal_decision.py`: `update()` icindeki ayni karede iki modelin tespitinin
+  iki ayri `Tracklet`'e bolunmesi hatasi kaynak-bazli (per-source) IoU eslestirmesi ile
+  giderildi. 4 sinifli yerel sinif haritasi (`CUSTOM_LABEL_MAP`) eklendi.
+- `scripts/acoustic_daemon.py`: Kayan pencere cikarim onbellegi (`DetectionCache`,
+  `(seq, ts_mono_ms, path)` anahtariyla ortusen 6 karede cift cikarimi onler), ilk acilis
+  cooldown hatasi (`last_played_at = None`), `SIGINT/SIGTERM` temiz kapanisi ve cok sinifli
+  model yuklendiginde COCO vekillerinin otomatik kapatilmasi eklendi.
+- C++ kenar cekirdegi (`include/ipc_client.hpp`, `include/frame_source.hpp`,
+  `include/frame_buffer.hpp`, `src/main.cpp`): `connect_timeout_ms` + `io_timeout_ms`
+  soket zaman asimlari, 16:9 -> 4:3 bozulmasini onleyen oran-korumali boyutlandirma
+  (`640x360`), `gmtime_r` ve yapilandirma dogrulamalari eklendi; CMake ile derlendi.
+
+### 4 Sinifli Ilk Egitim (Google Colab T4 GPU)
+
+- 6 Roboflow kaynagi (`wild-boar-y5fox`, `fox-odvxs`, `deer-detection-xhdhi`,
+  `rabbit-tbgex`, `goat-caqbj`, `cow-detection-jgpgo`) + 500 Open Images v7 negatifi
+  (%16.1 arka plan orani).
+- Algisal hash (dHash) sizinti denetimi: 22 bolmeler-arasi kopya tespit edilip `train`
+  bolmesinden silindi (`test` bolmesine dokunulmadi).
+- 93 epoch, 1.068 saat (en iyi epoch 73). `val/cls_loss` sicramasi olmadan kararli
+  yakinsama (`mAP50=0.904`, `mAP50-95=0.637`).
+- **Tespit edilen kusur:** `wild-boar-y5fox` kumesinin `valid`/`test` bolmesi 0 oldugu
+  icin `Sus scrofa` dogrulama tablosunda yer almadi ve 2-3 px kamera titresiminde kararsiz
+  kaldi (`validate_decisions.py` 3/4).
+
+---
+
+## 2026-12-15 (Pazartesi) -- 4 Sinifli Fine-Tune, ONNX Nicemleme ve 4/4 Dogrulama
+
+### Yapilanlar
+
+- `Sus scrofa` cesitliligi icin ikinci yaban domuzu kaynagi (`boar-pcvrp` v2) eklendi;
+  `valid`/`test` bolmesi eksik tum kumeler deterministik %80/%10/%10 bolunerek 4 sinifin
+  tamaminin `valid` ve `test` bolmelerinde yer almasi saglandi.
+- `hayvan_4sinif_best.pt` uzerinden fine-tune yapildi (Colab T4, 17 epoch, 12 dk).
+- Eski midterm grafikleri `models/baseline_midterm/` altina arsivlendi.
+- Yeni `models/hayvan_4sinif_best.pt` yerel olarak ONNX **FP32 / FP16 / INT8**
+  varyantlarina aktarildi ve `config/system.json` yeni modele baglandi.
+
+### Olcumler (322 goruntu / 362 ornek + 55 arka plan, sizintisiz `test` bolmesi)
+
+| Sinif | Precision | Recall | mAP50 | mAP50-95 |
+|---|---:|---:|---:|---:|
+| **Genel (4 sinif)** | **0.866** | **0.772** | **0.845** | **0.581** |
+| `Sus scrofa` (90 goruntu, 128 ornek) | 0.898 | 0.781 | 0.842 | 0.598 |
+| `Vulpes vulpes` (54 goruntu, 55 ornek) | 0.972 | 0.800 | 0.874 | 0.406 |
+| `Diger yaban hayati` (68 goruntu, 77 ornek) | 0.824 | 0.883 | 0.914 | 0.745 |
+| `Ciftlik hayvani` (55 goruntu, 102 ornek) | 0.771 | 0.625 | 0.748 | 0.573 |
+
+- Karmasiklik matrisi: Ciftlik hayvanina yanlislikla `Sus scrofa` deme orani **4/188 (%2.1)**
+  (hedef <%5).
+- ONNX nicemleme boyutlari: **FP32 12.75 MB**, **FP16 6.41 MB**, **INT8 3.47 MB**.
+- `validate_decisions.py`: COCO tilki vekili ve COCO ciftlik kurali **kapali** iken
+  ilk kez **4/4 gecti**.
+- **Onemli bulgu (interporasyon):** `cv::INTER_AREA` yerine Ultralytics egitim hattina
+  uyumlu `cv::INTER_LINEAR` kullanilmasi yuksek cozunurluklu kucultmede ozellik tutarliligini
+  korudu.
+
+---
+
+## 2026-12-17 (Persembe) -- Secici ROI Dogrulama, Risk Skorlama, Telegram/WhatsApp Bildirimi ve Diyagram
+
+### Yapilanlar
+
+- **Secici Iki Asamali ROI Dogrulama (`scripts/onnx_detector.py`, `config/system.json`):**
+  7 ozneli coklu tur sahnesinde (`data/test_7subjects_scene.jpg`) tek gecisli 640x640
+  cikarimin baglam onyargisi yuzunden `4/7` verdigi olculdu. Guveni `conf < 0.85` olan
+  belirsiz kutularin %20 payla kirpilip ayni ONNX modelinde yeniden siniflandirilmasi
+  ve yuksek IoU (`>= 0.70`) cift-sinif tekillestirmesi eklendi.
+- **Tehdit / Risk Skorlama (`scripts/risk_scorer.py`):** 0-100 aciklanabilir 5 bilesenli
+  skor (`tur + kanit + grup + yakinlik + gece/alacakaranlik`). `other_wildlife` icin riske
+  bagli caydirma (`>= 65`), suru yaninda ayri/kararli hedef yaban hayvani icin `CRITICAL`
+  `herd_under_threat` kurali eklendi.
+- **Asenkron Bildirim Modulu (`scripts/notifier.py`, `.env.example`):** Sifir ek paketle
+  (`urllib`, `threading`) Telegram Bot API (`sendPhoto`) ve Meta WhatsApp Cloud API
+  destegi + yerel `data/alerts.jsonl` gunlugu + 30 s cooldown. Gercek Telegram botu ile
+  telefona kutulu fotograf + yerel saatli Turkce uyari bildirimi canli dogrulandi (HTTP 200).
+- **Canli Demo HUD (`scripts/live_demo.py`):** Webcam, video ve tek goruntu uzerinde canli
+  kutular, risk cubugu ve `r` tusuyla anlik ROI ac/kapa ablasyonu.
+- **Buyuk Resim Mimari Blok Diyagrami:** `docs/architecture_diagram.svg` ve
+  `docs/architecture_diagram.md` olusturuldu.
+- **Depo hijyeni:** `.vscode/` icindeki 1.6 GB `browse.vc.db` ureten eski ROS2 ayarlari
+  projeye gore duzeltildi; cift kopya `models/best.onnx` ve cikarilmis zip arsivleri silindi.
+
+### Olcumler
+
+| Deney / Ablasyon | Sonuc |
+|---|---|
+| 7 ozneli sahne -- ROI KAPALI | `4/7` dogru sinif (177.3 ms) |
+| 7 ozneli sahne -- **ROI ACIK** | **`7/7` (%100)** dogru sinif (833.3 ms; bos karede 0 ek gecis) |
+| `wild_boar.jpg` kalicilik (ROI kapali -> acik) | `0.732 / 0.667` -> **`0.828 / 1.00`** |
+| Kayan pencere onbellegi (keçi videosu) | Pencere basina `12 -> 6` cikarim (~%40-50 hizlanma) |
+| `validate_decisions.py` | **4/4 gecti** (wild_boar: 76 HIGH, fox: 64 HIGH, test_frame: 0 NONE, keci: 0 NONE) |
+| `test_multi_scene_no_human.jpg` (koyun + domuz) | `LIVESTOCK_PROTECTED` + `RISK 85/100 (CRITICAL, herd_under_threat)` |
+| Telegram canli bildirim testi | HTTP 200 -- kutulu fotograf + yerel saatli Turkce mesaj alindi |

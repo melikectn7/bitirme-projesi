@@ -48,23 +48,34 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 
-    const auto& src = cfg["source"];
-    FrameSource source(src["type"], src["device"], src["file_path"],
-                       src["width"], src["height"], src["loop_file"]);
-    if (!source.open()) return 1;
-
-    FrameBuffer buffer(cfg["buffer"]["dir"], cfg["buffer"]["capacity"],
-                       cfg["buffer"]["jpeg_quality"]);
-    if (!buffer.init()) return 1;
-
-    IpcClient ipc(cfg["ipc"]["socket_path"]);
-
+    const size_t capacity   = cfg["buffer"]["capacity"];
     const int  nth          = cfg["sampling"]["process_every_nth_frame"];
     const size_t win_size   = cfg["window"]["size"];
     const size_t win_stride = cfg["window"]["stride"];
     const bool clahe_on     = cfg["preprocess"]["clahe_enabled"];
     const double clahe_clip = cfg["preprocess"]["clahe_clip_limit"];
     const int clahe_grid    = cfg["preprocess"]["clahe_grid_size"];
+
+    if (nth <= 0 || win_size == 0 || win_stride == 0 || win_size > capacity) {
+        std::cerr << "[EDGE] Gecersiz yapilandirma: process_every_nth_frame=" << nth
+                  << ", window.size=" << win_size
+                  << ", window.stride=" << win_stride
+                  << ", buffer.capacity=" << capacity << std::endl;
+        return 1;
+    }
+
+    const auto& src = cfg["source"];
+    FrameSource source(src["type"], src["device"], src["file_path"],
+                       src["width"], src["height"], src["loop_file"]);
+    if (!source.open()) return 1;
+
+    FrameBuffer buffer(cfg["buffer"]["dir"], capacity,
+                       cfg["buffer"]["jpeg_quality"]);
+    if (!buffer.init()) return 1;
+
+    IpcClient ipc(cfg["ipc"]["socket_path"],
+                  cfg["ipc"].value("connect_timeout_ms", 2000),
+                  cfg["ipc"].value("io_timeout_ms", 15000));
 
     std::cout << "==================================================================\n"
               << "[C++ EDGE CORE] Otonom Vahsi Hayvan Algilama ve Akustik Caydirma\n"

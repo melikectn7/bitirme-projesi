@@ -82,8 +82,10 @@ private:
         auto t = std::chrono::system_clock::to_time_t(now);
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       now.time_since_epoch()).count() % 1000;
+        std::tm tm_utc{};
+        gmtime_r(&t, &tm_utc);
         std::ostringstream os;
-        os << std::put_time(std::gmtime(&t), "%Y-%m-%dT%H:%M:%S")
+        os << std::put_time(&tm_utc, "%Y-%m-%dT%H:%M:%S")
            << '.' << std::setw(3) << std::setfill('0') << ms << 'Z';
         return os.str();
     }

@@ -1,0 +1,94 @@
+{
+  "_comment": "Single source of truth. Read by both the C++ edge core and the Python daemon. Moving from a laptop to a Raspberry Pi 5 should require edits ONLY inside 'source'.",
+  "source": {
+    "type": "v4l2",
+    "device": "/dev/video0",
+    "file_path": "data/test_videos/13116513_3840_2160_32fps.mp4",
+    "loop_file": false,
+    "width": 640,
+    "height": 480
+  },
+  "sampling": {
+    "_comment": "Frame skipping: process 1 of every N captured frames.",
+    "process_every_nth_frame": 4
+  },
+  "buffer": {
+    "_comment": "Timestamped ring buffer in RAM (tmpfs). Oldest slot is overwritten.",
+    "dir": "/dev/shm/edge_ai/frames",
+    "capacity": 48,
+    "jpeg_quality": 85
+  },
+  "window": {
+    "_comment": "Analysis window over the buffer. Decisions are made per window, never per frame.",
+    "size": 12,
+    "stride": 6
+  },
+  "preprocess": {
+    "_comment": "CLAHE is OFF by default: measured to drop boar confidence 0.703 -> 0.633 under adequate lighting. Enable only to reproduce the ablation study.",
+    "clahe_enabled": false,
+    "clahe_clip_limit": 2.0,
+    "clahe_grid_size": 8
+  },
+  "ipc": {
+    "socket_path": "/tmp/edge_ai.sock",
+    "connect_timeout_ms": 2000
+  },
+  "detection": {
+    "boar_model": "models/hayvan_4sinif_fp32.onnx",
+    "coco_model": "models/yolov8n_coco.onnx",
+    "boar_conf": 0.35,
+    "coco_conf": 0.35,
+    "input_size": 640,
+    "cross_class_iou": 0.70,
+    "roi_refinement": {
+      "_comment": "Adaptive coarse-to-fine ROI refinement: re-classifies uncertain detections on padded crops to eliminate multi-animal context bias.",
+      "enabled": true,
+      "conf_trigger": 0.85,
+      "pad_ratio": 0.20,
+      "min_box_px": 16,
+      "max_area_ratio": 0.75,
+      "match_iou": 0.40,
+      "max_crops": 6
+    }
+  },
+  "temporal": {
+    "_comment": "The YOLO pipeline intervention: evidence is aggregated per track across the window instead of thresholded per frame.",
+    "iou_match_threshold": 0.3,
+    "max_frames_missing": 3,
+    "min_hits": 4,
+    "min_mean_confidence": 0.55
+  },
+  "deterrence": {
+    "sounds_dir": "sounds",
+    "cooldown_seconds": 10.0,
+    "species_sounds": {
+      "sus_scrofa": [
+        "predator_roar.wav",
+        "distress_call.wav"
+      ],
+      "vulpes_vulpes": [
+        "ultrasonic_sweep.wav",
+        "predator_roar.wav"
+      ],
+      "other_wildlife": [
+        "distress_call.wav",
+        "predator_roar.wav"
+      ]
+    }
+  },
+  "risk": {
+    "_comment": "0-100 explainable threat scoring layer. Determines deterrence for other_wildlife and alert triggers (including CRITICAL herd_under_threat).",
+    "deter_other_wildlife_min_risk": 65.0,
+    "notify_min_risk": 35.0,
+    "herd_threat_min_score": 85.0
+  },
+  "notifications": {
+    "_comment": "channel: auto | whatsapp | telegram | local_log. Credentials are loaded from .env (never committed).",
+    "enabled": true,
+    "channel": "auto",
+    "cooldown_seconds": 30.0,
+    "log_path": "data/alerts.jsonl",
+    "http_timeout_seconds": 8.0,
+    "async_dispatch": true
+  }
+}

@@ -34,11 +34,22 @@
     "connect_timeout_ms": 2000
   },
   "detection": {
-    "boar_model": "models/boar_sus_scrofa.onnx",
+    "boar_model": "models/hayvan_4sinif_fp32.onnx",
     "coco_model": "models/yolov8n_coco.onnx",
     "boar_conf": 0.35,
     "coco_conf": 0.35,
-    "input_size": 640
+    "input_size": 640,
+    "cross_class_iou": 0.70,
+    "roi_refinement": {
+      "_comment": "Adaptive coarse-to-fine ROI refinement: re-classifies uncertain detections on padded crops to eliminate multi-animal context bias.",
+      "enabled": true,
+      "conf_trigger": 0.85,
+      "pad_ratio": 0.20,
+      "min_box_px": 16,
+      "max_area_ratio": 0.75,
+      "match_iou": 0.40,
+      "max_crops": 6
+    }
   },
   "temporal": {
     "_comment": "The YOLO pipeline intervention: evidence is aggregated per track across the window instead of thresholded per frame.",
@@ -58,7 +69,26 @@
       "vulpes_vulpes": [
         "ultrasonic_sweep.wav",
         "predator_roar.wav"
+      ],
+      "other_wildlife": [
+        "distress_call.wav",
+        "predator_roar.wav"
       ]
     }
+  },
+  "risk": {
+    "_comment": "0-100 explainable threat scoring layer. Determines deterrence for other_wildlife and alert triggers (including CRITICAL herd_under_threat).",
+    "deter_other_wildlife_min_risk": 65.0,
+    "notify_min_risk": 35.0,
+    "herd_threat_min_score": 85.0
+  },
+  "notifications": {
+    "_comment": "channel: auto | whatsapp | telegram | local_log. Credentials are loaded from .env (never committed).",
+    "enabled": true,
+    "channel": "auto",
+    "cooldown_seconds": 30.0,
+    "log_path": "data/alerts.jsonl",
+    "http_timeout_seconds": 8.0,
+    "async_dispatch": true
   }
 }

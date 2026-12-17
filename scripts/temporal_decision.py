@@ -42,6 +42,22 @@ VULPES_PROXY_LABELS = {"dog", "cat"}
 LIVESTOCK_LABELS = {"sheep", "cow", "horse"}
 
 
+# Ozel egitilmis model sinif adlarini ic tur anahtarlarina esler.
+# Mevcut tek sinifli (Sus scrofa) ve yeni 4 sinifli modelin ikisini de destekler.
+CUSTOM_LABEL_MAP = {
+    "sus scrofa": "sus_scrofa",
+    "sus_scrofa": "sus_scrofa",
+    "wild-boar": "sus_scrofa",
+    "vulpes vulpes": "vulpes_vulpes",
+    "vulpes_vulpes": "vulpes_vulpes",
+    "fox": "vulpes_vulpes",
+    "diger yaban hayati": "other_wildlife",
+    "other_wildlife": "other_wildlife",
+    "ciftlik hayvani": "livestock",
+    "livestock": "livestock",
+}
+
+
 def iou(a, b):
     ax1, ay1, ax2, ay2 = a
     bx1, by1, bx2, by2 = b
@@ -62,7 +78,7 @@ class Tracklet:
 
     _next_id = 0
 
-    def __init__(self, det, source, seq, ts_mono_ms):
+    def __init__(self, det, source, seq, ts_mono_ms, frame_area=None):
         Tracklet._next_id += 1
         self.id = Tracklet._next_id
         self.xyxy = det["xyxy"]
@@ -72,18 +88,26 @@ class Tracklet:
         self.last_seq = seq
         self.first_ts = ts_mono_ms
         self.last_ts = ts_mono_ms
+        self.max_area_ratio = 0.0
         # kaynak modele gore ayrilmis kanit
-        self.boar_confs = []
+        self.custom_confs = defaultdict(list)
         self.coco_confs = defaultdict(list)
-        self.observe(det, source, seq, ts_mono_ms)
+        self.observe(det, source, seq, ts_mono_ms, frame_area=frame_area)
 
-    def observe(self, det, source, seq, ts_mono_ms):
-        self.xyxy = det["xyxy"]
+    def observe(self, det, source, seq, ts_mono_ms, frame_area=None):
+        # Ayni karede ozel model kutusu varsa COCO kutusuyla ezilmesin.
+        if source != "coco" or self.last_seq != seq:
+            self.xyxy = det["xyxy"]
+        if frame_area and frame_area > 0:
+            x1, y1, x2, y2 = det["xyxy"]
+            area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+            self.max_area_ratio = max(self.max_area_ratio, min(area / frame_area, 1.0))
         self.last_seq = seq
         self.last_ts = ts_mono_ms
         self.misses = 0
-        if source == "boar":
-            self.boar_confs.append(det["conf"])
+        if source != "coco":
+            key = CUSTOM_LABEL_MAP.get(det["label"].strip().lower(), "sus_scrofa")
+            self.custom_confs[key].append(det["conf"])
         else:
             self.coco_confs[det["label"]].append(det["conf"])
 
@@ -97,47 +121,61 @@ class Tracklet:
     def duration_ms(self):
         return self.last_ts - self.first_ts
 
-    def evidence(self, window_frames):
+    def evidence(self, window_frames, use_coco_fox_proxy=True, use_coco_livestock=True):
         """Tur bazinda biriken kanit skoru: ortalama guven x kalicilik orani."""
         out = {}
-        if self.boar_confs:
-            persistence = len(self.boar_confs) / window_frames
-            out["sus_scrofa"] = {
-                "mean_conf": self._mean(self.boar_confs),
-                "peak_conf": max(self.boar_confs),
-                "frames_present": len(self.boar_confs),
-                "persistence": persistence,
-                "score": self._mean(self.boar_confs) * persistence,
-                "source": "custom_model:boar_sus_scrofa.onnx",
-            }
-        fox_confs = [c for lbl in VULPES_PROXY_LABELS for c in self.coco_confs.get(lbl, [])]
-        if fox_confs:
-            persistence = len(fox_confs) / window_frames
-            out["vulpes_vulpes"] = {
-                "mean_conf": self._mean(fox_confs),
-                "peak_conf": max(fox_confs),
-                "frames_present": len(fox_confs),
-                "persistence": persistence,
-                "score": self._mean(fox_confs) * persistence,
-                "source": "coco_proxy:dog/cat (provisional - no trained fox model)",
-            }
-        ls_confs = [c for lbl in LIVESTOCK_LABELS for c in self.coco_confs.get(lbl, [])]
-        if ls_confs:
-            persistence = len(ls_confs) / window_frames
-            labels = sorted({lbl for lbl in LIVESTOCK_LABELS if self.coco_confs.get(lbl)})
-            out["livestock"] = {
-                "mean_conf": self._mean(ls_confs),
-                "peak_conf": max(ls_confs),
-                "frames_present": len(ls_confs),
-                "persistence": persistence,
-                "score": self._mean(ls_confs) * persistence,
-                "labels": labels,
-                "source": "coco:" + ",".join(labels),
-            }
 
+        # 1) Ozel egitilmis modelden gelen yerel sinif kanitlari
+        for species, confs in self.custom_confs.items():
+            if not confs:
+                continue
+            persistence = min(len(confs) / window_frames, 1.0)
+            entry = {
+                "mean_conf": self._mean(confs),
+                "peak_conf": max(confs),
+                "frames_present": len(confs),
+                "persistence": persistence,
+                "score": self._mean(confs) * persistence,
+                "source": f"custom_model:{species}",
+            }
+            if species == "livestock":
+                entry["labels"] = ["livestock"]
+            out[species] = entry
+
+        # 2) Gecici COCO tilki vekili (yalnizca yerel tilki kaniti yoksa)
+        if use_coco_fox_proxy and "vulpes_vulpes" not in out:
+            fox_confs = [c for lbl in VULPES_PROXY_LABELS for c in self.coco_confs.get(lbl, [])]
+            if fox_confs:
+                persistence = min(len(fox_confs) / window_frames, 1.0)
+                out["vulpes_vulpes"] = {
+                    "mean_conf": self._mean(fox_confs),
+                    "peak_conf": max(fox_confs),
+                    "frames_present": len(fox_confs),
+                    "persistence": persistence,
+                    "score": self._mean(fox_confs) * persistence,
+                    "source": "coco_proxy:dog/cat (provisional - no trained fox model)",
+                }
+
+        # 3) COCO ciftlik hayvani korumasi (yerel ciftlik sinifi yoksa)
+        if use_coco_livestock and "livestock" not in out:
+            ls_confs = [c for lbl in LIVESTOCK_LABELS for c in self.coco_confs.get(lbl, [])]
+            if ls_confs:
+                persistence = min(len(ls_confs) / window_frames, 1.0)
+                labels = sorted({lbl for lbl in LIVESTOCK_LABELS if self.coco_confs.get(lbl)})
+                out["livestock"] = {
+                    "mean_conf": self._mean(ls_confs),
+                    "peak_conf": max(ls_confs),
+                    "frames_present": len(ls_confs),
+                    "persistence": persistence,
+                    "score": self._mean(ls_confs) * persistence,
+                    "labels": labels,
+                    "source": "coco:" + ",".join(labels),
+                }
+
+        # 4) COCO insan/arac yanlis alarm filtresi
         fa_confs = [c for lbl in FALSE_ALARM_LABELS for c in self.coco_confs.get(lbl, [])]
         if fa_confs:
-            persistence = len(fa_confs) / window_frames
+            persistence = min(len(fa_confs) / window_frames, 1.0)
             labels = sorted({lbl for lbl in FALSE_ALARM_LABELS if self.coco_confs.get(lbl)})
             out["false_alarm"] = {
                 "mean_conf": self._mean(fa_confs),
@@ -155,42 +193,64 @@ class TemporalAggregator:
     """Bir analiz penceresi boyunca izleri olusturur ve tek bir karar uretir."""
 
     def __init__(self, iou_threshold=0.3, max_frames_missing=3,
-                 min_hits=4, min_mean_confidence=0.55):
+                 min_hits=4, min_mean_confidence=0.55,
+                 use_coco_fox_proxy=True, use_coco_livestock=True):
         self.iou_threshold = iou_threshold
         self.max_frames_missing = max_frames_missing
         self.min_hits = min_hits
         self.min_mean_confidence = min_mean_confidence
+        self.use_coco_fox_proxy = use_coco_fox_proxy
+        self.use_coco_livestock = use_coco_livestock
         self.tracks = []
         self.frames_processed = 0
 
-    def update(self, detections, seq, ts_mono_ms):
-        """detections: [(det, source)] -- iki modelin ayni karedeki ciktilari."""
+    def update(self, detections, seq, ts_mono_ms, frame_shape=None):
+        """detections: [(det, source)] -- iki modelin ayni karedeki ciktilari.
+
+        Kaynak bazli (per-source) IoU eslestirmesi kullanilir: ayni fiziksel nesneyi
+        goren ozel model ve COCO kutulari ayri Tracklet'lere bolunmek yerine tek
+        bir Tracklet icinde birlesir; ayni kaynak icinde bir iz kare basina en fazla
+        bir kez guncellenir.
+        """
         self.frames_processed += 1
         matched_tracks = set()
+        frame_area = (frame_shape[0] * frame_shape[1]) if frame_shape else None
 
-        # IoU'ya gore aclikli eslestirme (yuksek ortusmeden dusuge)
-        pairs = []
-        for di, (det, source) in enumerate(detections):
-            for ti, trk in enumerate(self.tracks):
-                score = iou(det["xyxy"], trk.xyxy)
-                if score >= self.iou_threshold:
-                    pairs.append((score, di, ti))
-        pairs.sort(reverse=True)
+        # Kaynaklari grupla (once ozel model, sonra coco)
+        by_source = defaultdict(list)
+        for det, source in detections:
+            by_source[source].append(det)
+        source_order = [s for s in by_source if s != "coco"]
+        if "coco" in by_source:
+            source_order.append("coco")
 
-        used_det, used_trk = set(), set()
-        for score, di, ti in pairs:
-            if di in used_det or ti in used_trk:
-                continue
-            det, source = detections[di]
-            self.tracks[ti].observe(det, source, seq, ts_mono_ms)
-            used_det.add(di)
-            used_trk.add(ti)
-            matched_tracks.add(ti)
+        for source in source_order:
+            src_dets = by_source[source]
+            pairs = []
+            for di, det in enumerate(src_dets):
+                for ti, trk in enumerate(self.tracks):
+                    score = iou(det["xyxy"], trk.xyxy)
+                    if score >= self.iou_threshold:
+                        pairs.append((score, di, ti))
+            pairs.sort(reverse=True)
 
-        for di, (det, source) in enumerate(detections):
-            if di not in used_det:
-                self.tracks.append(Tracklet(det, source, seq, ts_mono_ms))
-                matched_tracks.add(len(self.tracks) - 1)
+            used_det, used_trk_src = set(), set()
+            for score, di, ti in pairs:
+                if di in used_det or ti in used_trk_src:
+                    continue
+                self.tracks[ti].observe(
+                    src_dets[di], source, seq, ts_mono_ms, frame_area=frame_area
+                )
+                used_det.add(di)
+                used_trk_src.add(ti)
+                matched_tracks.add(ti)
+
+            for di, det in enumerate(src_dets):
+                if di not in used_det:
+                    self.tracks.append(
+                        Tracklet(det, source, seq, ts_mono_ms, frame_area=frame_area)
+                    )
+                    matched_tracks.add(len(self.tracks) - 1)
 
         for ti, trk in enumerate(self.tracks):
             if ti in matched_tracks:
@@ -206,7 +266,11 @@ class TemporalAggregator:
         qualifying, rejected = [], []
 
         for trk in self.tracks:
-            ev = trk.evidence(n)
+            ev = trk.evidence(
+                n,
+                use_coco_fox_proxy=self.use_coco_fox_proxy,
+                use_coco_livestock=self.use_coco_livestock,
+            )
             for species, e in ev.items():
                 record = {
                     "track_id": trk.id,
@@ -218,6 +282,7 @@ class TemporalAggregator:
                     "persistence": round(e["persistence"], 3),
                     "score": round(e["score"], 3),
                     "duration_ms": round(trk.duration_ms(), 1),
+                    "area_ratio": round(trk.max_area_ratio, 4),
                     "source": e["source"],
                 }
                 if species in ("false_alarm", "livestock"):

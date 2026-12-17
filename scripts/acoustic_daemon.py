@@ -2,7 +2,8 @@
 Akustik Caydirma Servisi -- pencere tabanli cikarim ve karar dugumu.
 
 C++ cekirdegi zaman damgali halka tampondan bir ANALYZE_WINDOW istegi
-gonderir; bu servis penceredeki TUM kareler uzerinde cikarim yapar,
+gonderir; bu servis penceredeki kareler uzerinde cikarim yapar (kayan
+pencerede ortusen kareler seq+zaman damgasi anahtariyla onbelleklenir),
 zamansal karar katmanini calistirir ve tek bir karar dondurur.
 
 Calisma zamani bagimliliklari: numpy, opencv, onnxruntime, pygame.
@@ -11,26 +12,24 @@ PyTorch calisma zamaninda KULLANILMAZ (Raspberry Pi 5 tasinabilirligi).
 import json
 import os
 import random
+import signal
 import socket
 import struct
 import sys
 import time
 import traceback
-from collections import deque
+from collections import OrderedDict, deque
 
 import cv2
 import numpy as np
 import pygame
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from notifier import AlertNotifier
 from onnx_detector import OnnxYoloDetector
+from risk_scorer import RiskScorer
 from temporal_decision import TemporalAggregator
 
-CONFIG_PATH = sys.argv[1] if len(sys.argv) > 1 else "config/system.json"
-with open(CONFIG_PATH) as f:
-    CFG = json.load(f)
-
-SOCKET_PATH = CFG["ipc"]["socket_path"]
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 
 
@@ -64,6 +63,39 @@ def send_framed(conn, payload):
 
 
 # --------------------------------------------------------------------------
+# Kayan pencere cikarim onbellegi (ortusen karelerde cift cikarimi onler)
+# --------------------------------------------------------------------------
+class DetectionCache:
+    """
+    Kayan pencerede (orn. size=12, stride=6) her kare ardisik iki pencerede
+    yer alir. Ayni (seq, ts_mono_ms, path) anahtarina sahip karelerin ONNX
+    tespitlerini saklayarak gereksiz cift cikarimi engeller (~2x hizlanma).
+    """
+
+    def __init__(self, maxsize=64):
+        self.maxsize = max(int(maxsize), 1)
+        self._store = OrderedDict()
+
+    @staticmethod
+    def make_key(entry):
+        return (entry.get("seq"), entry.get("ts_mono_ms"), entry.get("path"))
+
+    def get(self, entry):
+        key = self.make_key(entry)
+        val = self._store.get(key)
+        if val is not None:
+            self._store.move_to_end(key)
+        return val
+
+    def put(self, entry, dets):
+        key = self.make_key(entry)
+        self._store[key] = dets
+        self._store.move_to_end(key)
+        while len(self._store) > self.maxsize:
+            self._store.popitem(last=False)
+
+
+# --------------------------------------------------------------------------
 # Aliskanlik karsiti (habituation-resistant) caydirma dizilimi
 # --------------------------------------------------------------------------
 class DeterrenceController:
@@ -74,20 +106,22 @@ class DeterrenceController:
     arasinda bir bekleme suresi uygular.
     """
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, init_audio=True):
         self.sounds_dir = cfg["sounds_dir"]
         self.cooldown = float(cfg["cooldown_seconds"])
         self.species_sounds = cfg["species_sounds"]
-        self.last_played_at = 0.0
+        # None: cihaz yeni acildiginda (uptime < cooldown) ilk tetikleme bloklanmasin.
+        self.last_played_at = None
         self.history = {s: deque(maxlen=4) for s in self.species_sounds}
         self.play_counts = {s: {w: 0 for w in pool}
                             for s, pool in self.species_sounds.items()}
         self.audio_ready = False
-        try:
-            pygame.mixer.init()
-            self.audio_ready = True
-        except Exception as exc:
-            print(f"[DETERRENCE] Ses cihazi baslatilamadi ({exc}); sessiz modda devam.")
+        if init_audio:
+            try:
+                pygame.mixer.init()
+                self.audio_ready = True
+            except Exception as exc:
+                print(f"[DETERRENCE] Ses cihazi baslatilamadi ({exc}); sessiz modda devam.")
 
     def select(self, species):
         pool = self.species_sounds.get(species)
@@ -101,9 +135,12 @@ class DeterrenceController:
 
     def trigger(self, species):
         now = time.monotonic()
-        if now - self.last_played_at < self.cooldown:
-            return {"played": False, "reason": "cooldown",
-                    "cooldown_remaining_s": round(self.cooldown - (now - self.last_played_at), 2)}
+        if self.last_played_at is not None and (now - self.last_played_at) < self.cooldown:
+            return {
+                "played": False,
+                "reason": "cooldown",
+                "cooldown_remaining_s": round(self.cooldown - (now - self.last_played_at), 2),
+            }
 
         choice = self.select(species)
         if choice is None:
@@ -121,74 +158,114 @@ class DeterrenceController:
         self.last_played_at = now
         self.history[species].append(choice)
         self.play_counts[species][choice] += 1
-        return {"played": True, "sound": choice,
-                "sequence_position": len(self.history[species]),
-                "play_counts": dict(self.play_counts[species])}
+        return {
+            "played": True,
+            "sound": choice,
+            "sequence_position": len(self.history[species]),
+            "play_counts": dict(self.play_counts[species]),
+        }
+
+    def shutdown(self):
+        if self.audio_ready:
+            try:
+                pygame.mixer.quit()
+            except Exception:
+                pass
+            self.audio_ready = False
 
 
-# --------------------------------------------------------------------------
-# Baslatma
-# --------------------------------------------------------------------------
-det_cfg = CFG["detection"]
-print("[DAEMON] ONNX modelleri yukleniyor (PyTorch kullanilmiyor)...")
-boar_det = OnnxYoloDetector(det_cfg["boar_model"], det_cfg["boar_conf"],
-                            input_size=det_cfg["input_size"])
-coco_det = OnnxYoloDetector(det_cfg["coco_model"], det_cfg["coco_conf"],
-                            input_size=det_cfg["input_size"])
-
-warm = np.zeros((480, 640, 3), dtype=np.uint8)
-for _ in range(2):
-    boar_det.detect(warm)
-    coco_det.detect(warm)
-print(f"[DAEMON] Hazir. Saglayici: {boar_det.provider} | "
-      f"torch yuklu mu: {'torch' in sys.modules}")
-
-deterrence = DeterrenceController(CFG["deterrence"])
-TCFG = CFG["temporal"]
-
-if os.path.exists(SOCKET_PATH):
-    os.remove(SOCKET_PATH)
-server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-server.bind(SOCKET_PATH)
-server.listen(4)
-print(f"[DAEMON] UNIX soketi hazir: {SOCKET_PATH}")
+def annotate(img, dets, result, risk=None, output_path="data/detection_result.jpg"):
+    species_colour = {
+        "Sus scrofa": (0, 0, 255),
+        "Vulpes vulpes": (0, 140, 255),
+        "Diger yaban hayati": (255, 180, 0),
+        "Ciftlik hayvani": (0, 200, 0),
+    }
+    for det, source in dets:
+        x1, y1, x2, y2 = map(int, det["xyxy"])
+        c = species_colour.get(det["label"], (0, 220, 255) if source == "coco" else (255, 120, 0))
+        tag = f"{det['label']} {det['conf']:.2f}" + (" [ROI]" if det.get("refined") else "")
+        cv2.rectangle(img, (x1, y1), (x2, y2), c, 2)
+        cv2.putText(img, tag, (x1, max(18, y1 - 6)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, c, 2)
+    banner = result["decision"]
+    if result["species"]:
+        banner += f" :: {result['species']}"
+    if risk is not None:
+        banner += f" | RISK {risk['score']:.0f}/100 ({risk['level']})"
+    cv2.putText(img, banner, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 3)
+    cv2.putText(img, banner, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 1)
+    cv2.imwrite(output_path, img)
 
 
-def analyze_window(req):
+def analyze_window(req, boar_det, coco_det, deterrence, tcfg,
+                   cache=None, use_coco_fox_proxy=True, use_coco_livestock=True,
+                   risk_scorer=None, notifier=None):
     frames = req.get("frames", [])
     agg = TemporalAggregator(
-        iou_threshold=TCFG["iou_match_threshold"],
-        max_frames_missing=TCFG["max_frames_missing"],
-        min_hits=TCFG["min_hits"],
-        min_mean_confidence=TCFG["min_mean_confidence"],
+        iou_threshold=tcfg["iou_match_threshold"],
+        max_frames_missing=tcfg["max_frames_missing"],
+        min_hits=tcfg["min_hits"],
+        min_mean_confidence=tcfg["min_mean_confidence"],
+        use_coco_fox_proxy=use_coco_fox_proxy,
+        use_coco_livestock=use_coco_livestock,
     )
 
     t0 = time.perf_counter()
-    read_failures, last_img, last_dets = 0, None, []
+    read_failures, cache_hits, inferred = 0, 0, 0
+    last_entry, last_img, last_dets = None, None, []
 
     for entry in frames:
-        img = cv2.imread(entry["path"])
-        if img is None:
-            read_failures += 1
-            continue
-        dets = ([(d, "boar") for d in boar_det.detect(img)] +
-                [(d, "coco") for d in coco_det.detect(img)])
-        agg.update(dets, entry["seq"], entry["ts_mono_ms"])
-        last_img, last_dets = img, dets
+        cached = cache.get(entry) if cache is not None else None
+        if cached is not None:
+            dets, frame_shape = cached
+            cache_hits += 1
+            last_entry, last_img, last_dets = entry, None, dets
+        else:
+            img = cv2.imread(entry["path"])
+            if img is None:
+                read_failures += 1
+                continue
+            frame_shape = img.shape[:2]
+            dets = ([(d, "boar") for d in boar_det.detect(img)] +
+                    [(d, "coco") for d in coco_det.detect(img)])
+            if cache is not None:
+                cache.put(entry, (dets, frame_shape))
+            inferred += 1
+            last_entry, last_img, last_dets = entry, img, dets
+        agg.update(dets, entry["seq"], entry["ts_mono_ms"], frame_shape=frame_shape)
 
     inference_ms = (time.perf_counter() - t0) * 1000.0
     result = agg.decide()
 
+    last_ts_wall = frames[-1]["ts_wall"] if frames else None
+    scorer = risk_scorer if risk_scorer is not None else RiskScorer()
+    risk = scorer.evaluate(result, ts_wall=last_ts_wall)
+
+    if last_img is None and last_entry is not None:
+        last_img = cv2.imread(last_entry["path"])
     if last_img is not None:
-        annotate(last_img, last_dets, result)
+        annotate(last_img, last_dets, result, risk=risk)
 
     action = {"played": False, "reason": "no_target"}
     if result["decision"] == "WILDLIFE_DETECTED":
-        action = deterrence.trigger(result["species"])
+        if risk["should_deter"]:
+            action = deterrence.trigger(result["species"])
+        else:
+            action = {"played": False, "reason": "risk_below_deterrence_threshold"}
     elif result["decision"] == "FALSE_ALARM_FILTERED":
         action = {"played": False, "reason": "false_alarm_suppressed"}
     elif result["decision"] == "LIVESTOCK_PROTECTED":
         action = {"played": False, "reason": "livestock_suppressed"}
+
+    if notifier is not None:
+        notification = notifier.notify(
+            result, risk, action,
+            image_path="data/detection_result.jpg",
+            ts_wall=last_ts_wall,
+        )
+    else:
+        notification = {"sent": False, "channel": "none", "reason": "notifier_disabled"}
 
     window_span_ms = 0.0
     if len(frames) >= 2:
@@ -197,6 +274,8 @@ def analyze_window(req):
     return {
         "decision": result["decision"],
         "species": result["species"],
+        "risk": risk,
+        "notification": notification,
         "winning_track": result["winning_track"],
         "qualifying_tracks": result["qualifying_tracks"],
         "rejected_tracks": result["rejected_tracks"][:5],
@@ -204,57 +283,144 @@ def analyze_window(req):
         "acoustic_action": action,
         "timing": {
             "frames_in_window": len(frames),
+            "frames_inferred": inferred,
+            "frames_cached": cache_hits,
             "frames_unreadable": read_failures,
             "window_span_ms": round(window_span_ms, 1),
             "inference_ms": round(inference_ms, 2),
-            "inference_ms_per_frame": round(inference_ms / max(len(frames) - read_failures, 1), 2),
+            "inference_ms_per_frame": round(inference_ms / max(inferred, 1), 2),
         },
         "window_first_ts_wall": frames[0]["ts_wall"] if frames else None,
-        "window_last_ts_wall": frames[-1]["ts_wall"] if frames else None,
+        "window_last_ts_wall": last_ts_wall,
         "clahe_applied": req.get("clahe_applied", False),
         "output_image": "data/detection_result.jpg",
     }
 
 
-def annotate(img, dets, result):
-    colour = {"boar": (255, 120, 0), "coco": (0, 180, 255)}
-    for det, source in dets:
-        x1, y1, x2, y2 = map(int, det["xyxy"])
-        cv2.rectangle(img, (x1, y1), (x2, y2), colour[source], 2)
-        cv2.putText(img, f"{det['label']} {det['conf']:.2f}", (x1, max(18, y1 - 6)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour[source], 2)
-    banner = result["decision"]
-    if result["species"]:
-        banner += f" :: {result['species']}"
-    cv2.putText(img, banner, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 3)
-    cv2.putText(img, banner, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 1)
-    cv2.imwrite("data/detection_result.jpg", img)
+def _detect_native_capabilities(detector):
+    """Ozel model cok sinifli ise (tilki / ciftlik) COCO vekillerini otomatik kapatir."""
+    lower_names = {str(v).strip().lower() for v in detector.names.values()}
+    has_native_fox = any(k in lower_names for k in ("vulpes vulpes", "vulpes_vulpes", "fox"))
+    has_native_livestock = any(k in lower_names for k in ("ciftlik hayvani", "livestock"))
+    return (not has_native_fox), (not has_native_livestock)
 
 
-print("[DAEMON] C++ cekirdegi bekleniyor...\n")
-while True:
-    conn = None
+def run_daemon(config_path):
+    with open(config_path) as f:
+        cfg = json.load(f)
+
+    socket_path = cfg["ipc"]["socket_path"]
+    det_cfg = cfg["detection"]
+    tcfg = cfg["temporal"]
+
+    print("[DAEMON] ONNX modelleri yukleniyor (PyTorch kullanilmiyor)...")
+    boar_det = OnnxYoloDetector(
+        det_cfg["boar_model"], det_cfg["boar_conf"],
+        input_size=det_cfg["input_size"],
+        cross_class_iou=det_cfg.get("cross_class_iou", 0.70),
+        roi_refinement=det_cfg.get("roi_refinement"),
+    )
+    coco_det = OnnxYoloDetector(
+        det_cfg["coco_model"], det_cfg["coco_conf"],
+        input_size=det_cfg["input_size"],
+        cross_class_iou=None,
+        roi_refinement=None,
+    )
+
+    warm = np.zeros((480, 640, 3), dtype=np.uint8)
+    for _ in range(2):
+        boar_det.detect(warm)
+        coco_det.detect(warm)
+
+    auto_fox_proxy, auto_coco_ls = _detect_native_capabilities(boar_det)
+    use_coco_fox_proxy = tcfg.get("use_coco_fox_proxy", auto_fox_proxy)
+    use_coco_livestock = tcfg.get("use_coco_livestock", auto_coco_ls)
+
+    print(f"[DAEMON] Hazir. Saglayici: {boar_det.provider} | "
+          f"girdi_tipi: {boar_det.input_dtype.__name__} | "
+          f"torch yuklu mu: {'torch' in sys.modules}")
+    roi_on = bool(det_cfg.get("roi_refinement", {}).get("enabled", False))
+    print(f"[DAEMON] Ozel model siniflari: {boar_det.names} | "
+          f"ROI dogrulama: {roi_on} | "
+          f"COCO tilki vekili: {use_coco_fox_proxy} | COCO ciftlik kurali: {use_coco_livestock}")
+
+    deterrence = DeterrenceController(cfg["deterrence"])
+    risk_scorer = RiskScorer(cfg.get("risk"))
+    notifier = AlertNotifier(cfg.get("notifications"))
+    print(f"[DAEMON] Bildirim kanali: {notifier.active_channel} "
+          f"(etkin: {notifier.enabled}, cooldown: {notifier.cooldown}s)")
+    cache_size = max(int(cfg.get("buffer", {}).get("capacity", 48)),
+                     int(cfg.get("window", {}).get("size", 12)) * 4)
+    cache = DetectionCache(maxsize=cache_size)
+
+    if os.path.exists(socket_path):
+        os.remove(socket_path)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(socket_path)
+    server.listen(4)
+    server.settimeout(1.0)
+    print(f"[DAEMON] UNIX soketi hazir: {socket_path}")
+    print("[DAEMON] C++ cekirdegi bekleniyor... (Durdurmak icin Ctrl-C)\n")
+
+    running = True
+
+    def _on_signal(signum, _frame):
+        nonlocal running
+        print(f"\n[DAEMON] Sinyal alindi ({signum}), kapatiliyor...")
+        running = False
+
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+
     try:
-        conn, _ = server.accept()
-        payload = recv_framed(conn)
-        if payload is None:
-            continue
-        req = json.loads(payload)
-        if req.get("type") != "ANALYZE_WINDOW":
-            send_framed(conn, json.dumps({"error": f"bilinmeyen istek: {req.get('type')}"}))
-            continue
-        send_framed(conn, json.dumps(analyze_window(req)))
-    except (ConnectionError, BrokenPipeError) as exc:
-        # Istemci erken kapandi -- servis ayakta kalir.
-        print(f"[DAEMON] Baglanti hatasi: {exc}")
-    except Exception:
-        # Tek bir bozuk istek servisi ASLA dusurmemeli.
-        print("[DAEMON] Istek islenemedi:\n" + traceback.format_exc())
-        try:
-            if conn:
-                send_framed(conn, json.dumps({"error": "internal_error"}))
-        except Exception:
-            pass
+        while running:
+            conn = None
+            try:
+                try:
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    continue
+                payload = recv_framed(conn)
+                if payload is None:
+                    continue
+                req = json.loads(payload)
+                if req.get("type") != "ANALYZE_WINDOW":
+                    send_framed(conn, json.dumps({"error": f"bilinmeyen istek: {req.get('type')}"}))
+                    continue
+                resp = analyze_window(
+                    req, boar_det, coco_det, deterrence, tcfg,
+                    cache=cache,
+                    use_coco_fox_proxy=use_coco_fox_proxy,
+                    use_coco_livestock=use_coco_livestock,
+                    risk_scorer=risk_scorer,
+                    notifier=notifier,
+                )
+                send_framed(conn, json.dumps(resp))
+            except (ConnectionError, BrokenPipeError) as exc:
+                # Istemci erken kapandi -- servis ayakta kalir.
+                print(f"[DAEMON] Baglanti hatasi: {exc}")
+            except Exception:
+                # Tek bir bozuk istek servisi ASLA dusurmemeli.
+                print("[DAEMON] Istek islenemedi:\n" + traceback.format_exc())
+                try:
+                    if conn:
+                        send_framed(conn, json.dumps({"error": "internal_error"}))
+                except Exception:
+                    pass
+            finally:
+                if conn:
+                    conn.close()
     finally:
-        if conn:
-            conn.close()
+        server.close()
+        if os.path.exists(socket_path):
+            try:
+                os.remove(socket_path)
+            except OSError:
+                pass
+        deterrence.shutdown()
+        print("[DAEMON] Temiz sekilde durduruldu.")
+
+
+if __name__ == "__main__":
+    cfg_path = sys.argv[1] if len(sys.argv) > 1 else "config/system.json"
+    run_daemon(cfg_path)
