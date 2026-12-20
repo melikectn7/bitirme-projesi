@@ -280,3 +280,58 @@ sonraki her degisiklik bu islemeye karsi karsilastirilabilir.
 | `validate_decisions.py` | **4/4 gecti** (wild_boar: 76 HIGH, fox: 64 HIGH, test_frame: 0 NONE, keci: 0 NONE) |
 | `test_multi_scene_no_human.jpg` (koyun + domuz) | `LIVESTOCK_PROTECTED` + `RISK 85/100 (CRITICAL, herd_under_threat)` |
 | Telegram canli bildirim testi | HTTP 200 -- kutulu fotograf + yerel saatli Turkce mesaj alindi |
+
+
+---
+
+## 2026-12-20 (Pazar) -- Kapali Dongu Caydirma, SQLite Kayit Sistemi, C++ Multi-Thread ve Benchmark
+
+### Yapilanlar
+
+- **Sade IEEE / draw.io tarzinda mimari diyagram:** `docs/architecture_diagram.svg`
+  ve `docs/architecture_diagram.md` tam Turkce karakterlerle ve sade muhendislik
+  cizgisinde yenilendi.
+- **SQLite Bildirim & Olay Veritabani (`scripts/event_store.py`, `scripts/notifier.py`):**
+  Danismanin Telegram bildirimlerinin kalici kaydi talebi dogrultusunda sifir ek
+  bagimlilikli (`sqlite3`) `data/events.db` kuruldu. Her bildirimin teslimat durumu
+  (`SENT` / `FAILED` / `LOCAL_ONLY`), HTTP kodu, Telegram `message_id` / WhatsApp `id`,
+  kalici arsivlenmis olay fotografi (`data/alert_snapshots/`) ve kapali dongu caydirma
+  sonuclari kaydedilir.
+- **Kapali Dongu Caydirma Geri Bildirimi (`scripts/acoustic_daemon.py`):**
+  Ses calindiktan sonraki pencerelerde hedef turun uzaklasip uzaklasmadigi izlenir
+  (`DETERRENCE_EFFECTIVE` vs `ESCALATION`). Ses secimi Laplace duzeltmeli tarihsel
+  etkinlik skoruna gore uyarlanir; hayvan 2 pencerede gitmezse alternatif sese gecilip
+  acil Telegram uyarisi gonderilir.
+- **Akustik Ses Havuzu (`scripts/generate_sounds.py`, `sounds/`):**
+  1.0 sn yer tutucu tonlar 3.5 sn'lik uc profile (`predator_roar.wav`,
+  `distress_call.wav`, `high_freq_sweep.wav`) yukseltildi; yaniltici
+  `ultrasonic_sweep.wav` kaldirildi (FFT dogrulamasi: %99 enerji `<= 17.5 kHz`,
+  44.1 kHz Nyquist siniri icinde).
+- **Coklu Calisma Zamani Benchmark (`scripts/benchmark_runtimes.py`):**
+  Izole alt sureclerde boyut, acilis suresi, ortalama/P95 gecikme, FPS ve tepe RAM
+  olculdu (`docs/benchmark_results.csv`, `docs/benchmark_chart.png`).
+  `onnx_detector.py` icine `intra_op_num_threads = min(cpu_count, 4)` ayari eklendi.
+- **C++17 Cok Is Parcacikli Yakalama (`src/main.cpp`, `CMakeLists.txt`):**
+  Producer-Consumer mimarisi eklendi: canli `v4l2` kamerada uretici thread IPC'de
+  bloklanmadan en taze kareleri yakalar; `file` modunda kayipsiz deterministik akis korunur.
+- **Olay Analitigi & RPi 5 Dagitim (`scripts/event_report.py`, `deploy/`):**
+  SQLite'tan CSV + HTML olay/teslimat raporu ve RPi 5 `systemd` servis dosyalari
+  (`edge-ai-daemon.service`, `edge-ai-core.service`, `install_rpi5.sh`) eklendi.
+- **Egitim Defteri Senkronizasyonu (`notebooks/retrain_4class_openset.ipynb`):**
+  4/4 sonucunu ureten 7 kaynakli, otomatik %80/%10/%10 bolmeli ve vektorel dHash
+  temizlemeli final akis (API anahtari olmadan) deftere islendi.
+
+### Olcumler (Calisma Zamani & Nicemleme Benchmark — x86 CPU, 640x640)
+
+| Varyant | Boyut | Acilis | Ort. Gecikme | P95 | FPS | Tepe RAM (RSS) | Arka Plan FP |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `ONNX FP32` | 12.75 MB | 0.34 s | 150.7 ms | 151.4 ms | 6.64 | 374.5 MB | 0 |
+| **`ONNX FP32 (4-Thread)`** | **12.75 MB** | **0.31 s** | **85.7 ms** | **88.2 ms** | **11.67** | **385.3 MB** | **0** |
+| `ONNX FP16` | 6.41 MB | 0.28 s | 127.7 ms | 170.3 ms | 7.83 | 385.1 MB | 0 |
+| `ONNX FP16 (4-Thread)` | 6.41 MB | 0.42 s | 98.4 ms | 101.8 ms | 10.16 | 395.5 MB | 0 |
+| `ONNX INT8 (Dinamik)` | 3.47 MB | 0.23 s | 123.7 ms | 129.7 ms | 8.09 | 372.0 MB | 0 |
+| `PyTorch FP32 (Eski)` | 6.50 MB | 5.05 s | 79.3 ms | 81.5 ms | 12.61 | 959.8 MB | 0 |
+
+- PyTorch'un calisma zamanindan cikarilmasi: **~16x daha hizli baslangic** (`5.05 s -> 0.31 s`)
+  ve **~2.5x daha dusuk bellek** (`959.8 MB -> 385.3 MB`).
+- `intra_op_num_threads = 4` ayariyla ONNX FP32 gecikmesi **`150.7 ms -> 85.7 ms` (1.76x hizlanma)**.

@@ -61,18 +61,19 @@
   "deterrence": {
     "sounds_dir": "sounds",
     "cooldown_seconds": 10.0,
+    "escalation_after_windows": 2,
     "species_sounds": {
       "sus_scrofa": [
         "predator_roar.wav",
         "distress_call.wav"
       ],
       "vulpes_vulpes": [
-        "ultrasonic_sweep.wav",
+        "high_freq_sweep.wav",
         "predator_roar.wav"
       ],
       "other_wildlife": [
         "distress_call.wav",
-        "predator_roar.wav"
+        "high_freq_sweep.wav"
       ]
     }
   },
@@ -83,11 +84,13 @@
     "herd_threat_min_score": 85.0
   },
   "notifications": {
-    "_comment": "channel: auto | whatsapp | telegram | local_log. Credentials are loaded from .env (never committed).",
+    "_comment": "channel: auto | whatsapp | telegram | local_log. Credentials are loaded from .env (never committed). Permanent records stored in SQLite (db_path) + snapshots_dir.",
     "enabled": true,
     "channel": "auto",
     "cooldown_seconds": 30.0,
     "log_path": "data/alerts.jsonl",
+    "db_path": "data/events.db",
+    "snapshots_dir": "data/alert_snapshots",
     "http_timeout_seconds": 8.0,
     "async_dispatch": true
   }

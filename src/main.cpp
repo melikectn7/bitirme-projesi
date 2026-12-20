@@ -3,6 +3,11 @@
 #include <csignal>
 #include <chrono>
 #include <atomic>
+#include <cmath>
+#include <deque>
+#include <mutex>
+#include <condition_variable>
+#include <thread>
 #include <opencv2/opencv.hpp>
 #include <nlohmann/json.hpp>
 
@@ -27,6 +32,12 @@ cv::Mat applyCLAHE(const cv::Mat& in, double clip, int grid) {
     cv::cvtColor(lab, out, cv::COLOR_Lab2BGR);
     return out;
 }
+
+struct PendingWindow {
+    std::vector<BufferedFrame> frames;
+    uint64_t captured_snapshot = 0;
+    uint64_t sampled_snapshot = 0;
+};
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -65,7 +76,10 @@ int main(int argc, char** argv) {
     }
 
     const auto& src = cfg["source"];
-    FrameSource source(src["type"], src["device"], src["file_path"],
+    const std::string src_type = src["type"];
+    const bool is_live_camera  = (src_type == "v4l2");
+
+    FrameSource source(src_type, src["device"], src["file_path"],
                        src["width"], src["height"], src["loop_file"]);
     if (!source.open()) return 1;
 
@@ -80,40 +94,108 @@ int main(int argc, char** argv) {
     std::cout << "==================================================================\n"
               << "[C++ EDGE CORE] Otonom Vahsi Hayvan Algilama ve Akustik Caydirma\n"
               << "==================================================================\n"
-              << "Kaynak        : " << source.describe() << "\n"
+              << "Kaynak        : " << source.describe()
+              << (is_live_camera ? " (canli, bloklamasiz)" : " (dosya, kayipsiz)") << "\n"
+              << "Mimari        : Cok is parcacikli (Producer-Consumer)\n"
               << "Ornekleme     : her " << nth << " karede 1\n"
               << "Halka tampon  : " << cfg["buffer"]["dir"].get<std::string>()
-              << " (" << cfg["buffer"]["capacity"].get<size_t>() << " yuva)\n"
+              << " (" << capacity << " yuva)\n"
               << "Analiz penc.  : " << win_size << " kare / " << win_stride << " adim\n"
               << "CLAHE         : " << (clahe_on ? "ACIK (ablasyon)" : "KAPALI") << "\n"
               << "Durdurmak icin Ctrl-C.\n" << std::endl;
 
-    uint64_t captured = 0, sampled = 0, windows = 0;
-    size_t since_dispatch = 0;
-    cv::Mat frame;
+    // --- Producer-Consumer paylasilan durum ---
+    constexpr size_t kMaxQueuedWindows = 2;
+    std::mutex mtx;
+    std::condition_variable cv_has_work;
+    std::condition_variable cv_has_space;
+    std::deque<PendingWindow> queue;
+    bool producer_done = false;
+    std::atomic<uint64_t> total_captured{0};
+    std::atomic<uint64_t> total_sampled{0};
+    std::atomic<uint64_t> dropped_windows{0};
 
-    while (g_running) {
-        if (!source.read(frame)) {
-            std::cerr << "[EDGE] Kaynak tukendi veya okunamadi." << std::endl;
-            break;
+    // --- Uretici (Producer) is parcacigi: kamerayi / videoyu kesintisiz okur ---
+    std::thread producer([&]() {
+        uint64_t captured = 0, sampled = 0;
+        size_t since_dispatch = 0;
+        cv::Mat frame;
+
+        while (g_running) {
+            if (!source.read(frame)) {
+                std::cerr << "[EDGE] Kaynak tukendi veya okunamadi." << std::endl;
+                break;
+            }
+            ++captured;
+            total_captured.store(captured, std::memory_order_relaxed);
+
+            // Isleme frekansinin dusurulmesi (frame skipping)
+            if (captured % static_cast<uint64_t>(nth) != 0) continue;
+
+            cv::Mat staged = clahe_on ? applyCLAHE(frame, clahe_clip, clahe_grid) : frame;
+
+            // Dosya modunda (tekrarlanabilir test) kuyruk doluysa tuketiciyi bekle;
+            // canli V4L2 kamerada ASLA bloklama (bayat kare birikmesini onler).
+            if (!is_live_camera) {
+                std::unique_lock<std::mutex> lk(mtx);
+                cv_has_space.wait(lk, [&]() {
+                    return !g_running || queue.size() < kMaxQueuedWindows;
+                });
+                if (!g_running) break;
+            }
+
+            if (!buffer.push(staged)) continue;
+            ++sampled;
+            total_sampled.store(sampled, std::memory_order_relaxed);
+            ++since_dispatch;
+
+            if (buffer.size() < win_size || since_dispatch < win_stride) continue;
+            since_dispatch = 0;
+
+            PendingWindow pw;
+            pw.frames = buffer.window(win_size);
+            pw.captured_snapshot = captured;
+            pw.sampled_snapshot = sampled;
+
+            {
+                std::lock_guard<std::mutex> lk(mtx);
+                if (is_live_camera && queue.size() >= kMaxQueuedWindows) {
+                    // Canli kamerada en eski bekleyen pencereyi atip en tazeyi tut
+                    queue.pop_front();
+                    dropped_windows.fetch_add(1, std::memory_order_relaxed);
+                }
+                queue.push_back(std::move(pw));
+            }
+            cv_has_work.notify_one();
         }
-        ++captured;
 
-        // --- Isleme frekansinin dusurulmesi (frame skipping) ---
-        if (captured % static_cast<uint64_t>(nth) != 0) continue;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            producer_done = true;
+        }
+        cv_has_work.notify_all();
+    });
 
-        cv::Mat staged = clahe_on ? applyCLAHE(frame, clahe_clip, clahe_grid) : frame;
-        if (!buffer.push(staged)) continue;
-        ++sampled;
-        ++since_dispatch;
+    // --- Tuketici (Consumer) dongusu: pencereleri UNIX soketten Python servisine gonderir ---
+    uint64_t windows = 0;
+    while (true) {
+        PendingWindow pw;
+        {
+            std::unique_lock<std::mutex> lk(mtx);
+            cv_has_work.wait_for(lk, std::chrono::milliseconds(200), [&]() {
+                return !queue.empty() || producer_done || !g_running;
+            });
+            if (queue.empty()) {
+                if (producer_done || !g_running) break;
+                continue;
+            }
+            pw = std::move(queue.front());
+            queue.pop_front();
+        }
+        cv_has_space.notify_one();
 
-        // --- Pencere tabanli analiz tetiklemesi ---
-        if (buffer.size() < win_size || since_dispatch < win_stride) continue;
-        since_dispatch = 0;
-
-        auto win = buffer.window(win_size);
         json frames = json::array();
-        for (const auto& f : win) {
+        for (const auto& f : pw.frames) {
             frames.push_back({{"seq", f.seq},
                               {"ts_mono_ms", f.ts_mono_ms},
                               {"ts_wall", f.ts_wall},
@@ -139,8 +221,8 @@ int main(int argc, char** argv) {
             json resp = json::parse(reply);
             resp["window_id"] = windows;
             resp["edge_round_trip_ms"] = std::round(rtt_ms * 100.0) / 100.0;
-            resp["frames_captured"] = captured;
-            resp["frames_sampled"] = sampled;
+            resp["frames_captured"] = pw.captured_snapshot;
+            resp["frames_sampled"] = pw.sampled_snapshot;
             std::cout << resp.dump(2) << std::endl;
         } catch (const std::exception& e) {
             std::cerr << "[EDGE] Yanit ayristirilamadi: " << e.what() << std::endl;
@@ -148,9 +230,14 @@ int main(int argc, char** argv) {
         ++windows;
     }
 
+    g_running = false;
+    cv_has_space.notify_all();
+    if (producer.joinable()) producer.join();
     source.release();
-    std::cout << "\n[EDGE] Durduruldu. Yakalanan: " << captured
-              << " kare, orneklenen: " << sampled
-              << ", analiz edilen pencere: " << windows << std::endl;
+
+    std::cout << "\n[EDGE] Durduruldu. Yakalanan: " << total_captured.load()
+              << " kare, orneklenen: " << total_sampled.load()
+              << ", analiz edilen pencere: " << windows
+              << ", atlanan bayat pencere: " << dropped_windows.load() << std::endl;
     return 0;
 }

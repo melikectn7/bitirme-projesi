@@ -1,0 +1,17 @@
+[Unit]
+Description=Edge AI Wildlife Detection & Acoustic Deterrence Daemon (Python/ONNX)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/bitirme_projesi
+EnvironmentFile=-/home/pi/bitirme_projesi/.env
+ExecStart=/home/pi/bitirme_projesi/venv/bin/python scripts/acoustic_daemon.py config/webcam.json
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

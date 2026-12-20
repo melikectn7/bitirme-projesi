@@ -18,6 +18,7 @@ guvenli karelerde sifir ek maliyet uretir.
 Desteklenen cikti bicimi: YOLOv8 detect -> (1, 4 + nc, 8400)
 """
 import ast
+import os
 import cv2
 import numpy as np
 import onnxruntime as ort
@@ -50,6 +51,8 @@ class OnnxYoloDetector:
 
         opts = ort.SessionOptions()
         opts.log_severity_level = 3
+        opts.intra_op_num_threads = min(os.cpu_count() or 4, 4)
+        opts.inter_op_num_threads = 1
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.session = ort.InferenceSession(
             model_path, opts, providers=providers or ["CPUExecutionProvider"])

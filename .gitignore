@@ -14,6 +14,10 @@ build-cmake/
 data/clahe_output.jpg
 data/detection_result.jpg
 data/alerts.jsonl
+data/events.db
+data/events_export.csv
+data/events_report.html
+data/alert_snapshots/
 models/*.zip
 runs/
 *.log

@@ -1,0 +1,17 @@
+[Unit]
+Description=Edge AI Continuous Camera Capture Core (C++17/V4L2)
+After=edge-ai-daemon.service
+Requires=edge-ai-daemon.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/bitirme_projesi
+ExecStartPre=/bin/sleep 3
+ExecStart=/home/pi/bitirme_projesi/build-cmake/caydirma_core config/webcam.json
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

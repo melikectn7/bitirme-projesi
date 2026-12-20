@@ -1,0 +1,7 @@
+name,size_mb,load_s,mean_ms,p95_ms,fps,rss_mb,wild_boar,fox,bg_fp,goat
+ONNX FP32,12.75,0.34,150.68,151.43,6.64,374.5,Sus scrofa (0.83),Vulpes vulpes (0.70),0,Ciftlik hayvani (0.73)
+ONNX FP32 (4-Thread),12.75,0.31,85.72,88.16,11.67,385.3,Sus scrofa (0.83),Vulpes vulpes (0.70),0,Ciftlik hayvani (0.73)
+ONNX FP16,6.41,0.28,127.67,170.34,7.83,385.1,Sus scrofa (0.83),Vulpes vulpes (0.70),0,Ciftlik hayvani (0.73)
+ONNX FP16 (4-Thread),6.41,0.42,98.38,101.83,10.16,395.5,Sus scrofa (0.83),Vulpes vulpes (0.70),0,Ciftlik hayvani (0.73)
+ONNX INT8 (Dinamik),3.47,0.23,123.67,129.71,8.09,372.0,Sus scrofa (0.82),Vulpes vulpes (0.69),0,Ciftlik hayvani (0.65)
+PyTorch FP32 (Eski),6.5,5.05,79.3,81.55,12.61,959.8,Sus scrofa (0.84),Vulpes vulpes (0.69),0,Ciftlik hayvani (0.74)

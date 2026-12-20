@@ -86,15 +86,31 @@ venv/bin/python scripts/live_demo.py --source webcam
 venv/bin/python scripts/live_demo.py --source data/test_7subjects_scene.jpg --no-audio --no-notify
 ```
 
-### 3. Telegram / WhatsApp Bildirimi
+### 3. Telegram / WhatsApp Bildirimi ve SQLite Kayit Raporu
 
 ```bash
 cp .env.example .env
 # .env icine TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID (veya WHATSAPP_*) yazin.
+
+# Tum gonderilen/basarisiz bildirimleri, message_id'leri ve caydirma basari
+# oranlarini HTML rapor + CSV olarak disa aktar:
+venv/bin/python scripts/event_report.py
+xdg-open data/events_report.html
 ```
 
-`.env` `.gitignore` icindedir; anahtar tanimli degilse sistem yerel
-`data/alerts.jsonl` gunlugune kayit duserek sorunsuz calisir.
+`.env` `.gitignore` icindedir; her bildirim kalici olarak `data/events.db`
+(SQLite) veritabanina, `data/alerts.jsonl` dosyasina ve `data/alert_snapshots/`
+arsivine kaydedilir.
+
+### 4. Calisma Zamani Benchmark ve Raspberry Pi 5 Dagitim
+
+```bash
+# ONNX FP32/FP16/INT8 + 4-Thread + PyTorch kiyaslama tablosu ve grafigi:
+venv/bin/python scripts/benchmark_runtimes.py
+
+# Raspberry Pi 5 uzerinde systemd otomatik baslatma kurulumu:
+bash deploy/install_rpi5.sh
+```
 
 ## Yapilandirma
 
@@ -134,9 +150,10 @@ Mevcut durum: **4/4 gecti** (COCO tilki vekili ve COCO ciftlik kurali **kapali**
 ## Bilinen Sinirliliklar
 
 - **Raspberry Pi 5 olcumleri henuz yoktur.** Tum gecikme sayilari x86 CPU
-  uzerinde alinmistir; donanim geldiginde ayni kod ve `config/system.json`
-  ile dogrudan olculur.
-- `sounds/` icindeki uc `.wav` dosyasi 1.0 saniyelik yer tutucu tonlardir.
-  44.1 kHz ornekleme ile ultrasonik (>20 kHz) icerik uretilemez (Nyquist siniri).
+  (varsayilan ve 4-thread kisitli) uzerinde alinmistir; donanim geldiginde
+  ayni `scripts/benchmark_runtimes.py` komutu ile olculur.
+- `sounds/` icindeki uc `.wav` dosyasi 3.5 saniyelik sentetik akustik
+  caydirma profilleridir (44.1 kHz Nyquist siniri icinde `<= 17.5 kHz`;
+  gercek saha kayitlariyla istenildigi zaman degistirilebilir).
 - Proje basligindaki "Multi-Sensor Fusion" ifadesi mevcut tek-sensorlu (surekli
   kamera) mimariyle hizalanmalidir (danismanla netlestirilmeli).

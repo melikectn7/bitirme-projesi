@@ -96,25 +96,35 @@ class DetectionCache:
 
 
 # --------------------------------------------------------------------------
-# Aliskanlik karsiti (habituation-resistant) caydirma dizilimi
+# Aliskanlik karsiti + Kapali Dongu (Closed-Loop) Uyarlanabilir Caydirma
 # --------------------------------------------------------------------------
 class DeterrenceController:
     """
-    Sabit bir sesin tekrari hayvanda akustik aliskanlik olusturur. Bu denetleyici
-    her tur icin bir ses havuzunu, art arda tekrari engelleyecek ve en az
-    kullanilani oncelikleyecek sekilde dondurur; ayrica ardisik tetiklemeler
-    arasinda bir bekleme suresi uygular.
+    Sabit bir sesin tekrari hayvanda akustik aliskanlik olusturur. Bu denetleyici:
+      1) Her tur icin ses havuzunu art arda tekrari engelleyecek, tarihsel
+         caydirma basarisini (Laplace duzeltmeli) ve az kullanimi oncelikleyecek
+         sekilde uyarlanabilir olarak secer.
+      2) Kapali dongu geri bildirim (closed-loop): Ses calindiktan sonraki
+         pencerelerde ayni turun sahneden ayrilip ayrilmadigini izler.
+         - Tur kaybolduysa  -> DETERRENCE_EFFECTIVE (sesin basari puani artar)
+         - Tur kaldiysa     -> ESCALATION (alternatif sese gec + acil bildirim)
     """
 
     def __init__(self, cfg, init_audio=True):
         self.sounds_dir = cfg["sounds_dir"]
         self.cooldown = float(cfg["cooldown_seconds"])
         self.species_sounds = cfg["species_sounds"]
+        self.escalation_after_windows = max(1, int(cfg.get("escalation_after_windows", 2)))
         # None: cihaz yeni acildiginda (uptime < cooldown) ilk tetikleme bloklanmasin.
         self.last_played_at = None
         self.history = {s: deque(maxlen=4) for s in self.species_sounds}
         self.play_counts = {s: {w: 0 for w in pool}
                             for s, pool in self.species_sounds.items()}
+        self.effectiveness = {
+            s: {w: {"effective": 0, "escalated": 0} for w in pool}
+            for s, pool in self.species_sounds.items()
+        }
+        self.pending_episode = None
         self.audio_ready = False
         if init_audio:
             try:
@@ -123,26 +133,99 @@ class DeterrenceController:
             except Exception as exc:
                 print(f"[DETERRENCE] Ses cihazi baslatilamadi ({exc}); sessiz modda devam.")
 
-    def select(self, species):
+    def _eff_score(self, species, sound):
+        st = self.effectiveness.get(species, {}).get(sound, {"effective": 0, "escalated": 0})
+        return (st["effective"] + 1.0) / (st["effective"] + st["escalated"] + 2.0)
+
+    def select(self, species, exclude_sound=None):
         pool = self.species_sounds.get(species)
         if not pool:
             return None
         recent = self.history[species]
-        candidates = [w for w in pool if not recent or w != recent[-1]] or list(pool)
-        fewest = min(self.play_counts[species][w] for w in candidates)
-        least_used = [w for w in candidates if self.play_counts[species][w] == fewest]
-        return random.choice(least_used)
+        blocked = set()
+        if recent:
+            blocked.add(recent[-1])
+        if exclude_sound:
+            blocked.add(exclude_sound)
+        candidates = [w for w in pool if w not in blocked] or list(pool)
 
-    def trigger(self, species):
+        # Uyarlanabilir secim: en yuksek etkinlik orani, esitlikte en az kullanilan
+        best_rank = max(
+            (round(self._eff_score(species, w), 3), -self.play_counts[species][w])
+            for w in candidates
+        )
+        top = [
+            w for w in candidates
+            if (round(self._eff_score(species, w), 3), -self.play_counts[species][w]) == best_rank
+        ]
+        return random.choice(top)
+
+    def evaluate_feedback(self, decision_result, event_store=None, ts_wall=None):
+        """Onceki caydirmanin sahadaki etkisini sonraki pencerede degerlendirir."""
+        ep = self.pending_episode
+        if ep is None:
+            return {"status": "IDLE"}
+
+        target_sp = ep["species"]
+        sound = ep["sound"]
+        qualifying = decision_result.get("qualifying_tracks") or []
+        still_present = any(q.get("species") == target_sp for q in qualifying)
+
+        if not still_present:
+            elapsed = ep["windows_checked"] + 1
+            if target_sp in self.effectiveness and sound in self.effectiveness[target_sp]:
+                self.effectiveness[target_sp][sound]["effective"] += 1
+            if event_store is not None:
+                event_store.record_deterrence_outcome(
+                    species=target_sp, sound=sound, outcome="EFFECTIVE",
+                    windows_elapsed=elapsed, ts_wall=ts_wall,
+                )
+            self.pending_episode = None
+            return {
+                "status": "DETERRENCE_EFFECTIVE",
+                "species": target_sp,
+                "sound": sound,
+                "windows_elapsed": elapsed,
+                "sound_effectiveness": round(self._eff_score(target_sp, sound), 3),
+            }
+
+        ep["windows_checked"] += 1
+        if ep["windows_checked"] >= self.escalation_after_windows and not ep["escalated"]:
+            ep["escalated"] = True
+            if target_sp in self.effectiveness and sound in self.effectiveness[target_sp]:
+                self.effectiveness[target_sp][sound]["escalated"] += 1
+            if event_store is not None:
+                event_store.record_deterrence_outcome(
+                    species=target_sp, sound=sound, outcome="ESCALATED",
+                    windows_elapsed=ep["windows_checked"], ts_wall=ts_wall,
+                )
+            return {
+                "status": "ESCALATION",
+                "species": target_sp,
+                "previous_sound": sound,
+                "windows_elapsed": ep["windows_checked"],
+                "sound_effectiveness": round(self._eff_score(target_sp, sound), 3),
+            }
+
+        return {
+            "status": "MONITORING",
+            "species": target_sp,
+            "sound": sound,
+            "windows_checked": ep["windows_checked"],
+        }
+
+    def trigger(self, species, force_escalation=False, exclude_sound=None):
         now = time.monotonic()
-        if self.last_played_at is not None and (now - self.last_played_at) < self.cooldown:
+        if (not force_escalation
+                and self.last_played_at is not None
+                and (now - self.last_played_at) < self.cooldown):
             return {
                 "played": False,
                 "reason": "cooldown",
                 "cooldown_remaining_s": round(self.cooldown - (now - self.last_played_at), 2),
             }
 
-        choice = self.select(species)
+        choice = self.select(species, exclude_sound=exclude_sound)
         if choice is None:
             return {"played": False, "reason": "no_sound_mapped_for_species"}
 
@@ -158,11 +241,19 @@ class DeterrenceController:
         self.last_played_at = now
         self.history[species].append(choice)
         self.play_counts[species][choice] += 1
+        self.pending_episode = {
+            "species": species,
+            "sound": choice,
+            "windows_checked": 0,
+            "escalated": False,
+        }
         return {
             "played": True,
             "sound": choice,
+            "escalated": force_escalation,
             "sequence_position": len(self.history[species]),
             "play_counts": dict(self.play_counts[species]),
+            "effectiveness_score": round(self._eff_score(species, choice), 3),
         }
 
     def shutdown(self):
@@ -242,6 +333,13 @@ def analyze_window(req, boar_det, coco_det, deterrence, tcfg,
     scorer = risk_scorer if risk_scorer is not None else RiskScorer()
     risk = scorer.evaluate(result, ts_wall=last_ts_wall)
 
+    # Kapali dongu caydirma geri bildirimi: onceki ses etkili oldu mu?
+    event_store = notifier.store if notifier is not None else None
+    feedback = deterrence.evaluate_feedback(
+        result, event_store=event_store, ts_wall=last_ts_wall
+    )
+    escalating = feedback.get("status") == "ESCALATION"
+
     if last_img is None and last_entry is not None:
         last_img = cv2.imread(last_entry["path"])
     if last_img is not None:
@@ -250,7 +348,11 @@ def analyze_window(req, boar_det, coco_det, deterrence, tcfg,
     action = {"played": False, "reason": "no_target"}
     if result["decision"] == "WILDLIFE_DETECTED":
         if risk["should_deter"]:
-            action = deterrence.trigger(result["species"])
+            action = deterrence.trigger(
+                result["species"],
+                force_escalation=escalating,
+                exclude_sound=feedback.get("previous_sound") if escalating else None,
+            )
         else:
             action = {"played": False, "reason": "risk_below_deterrence_threshold"}
     elif result["decision"] == "FALSE_ALARM_FILTERED":
@@ -263,6 +365,8 @@ def analyze_window(req, boar_det, coco_det, deterrence, tcfg,
             result, risk, action,
             image_path="data/detection_result.jpg",
             ts_wall=last_ts_wall,
+            deterrence_feedback=feedback,
+            force=escalating,
         )
     else:
         notification = {"sent": False, "channel": "none", "reason": "notifier_disabled"}
@@ -275,6 +379,7 @@ def analyze_window(req, boar_det, coco_det, deterrence, tcfg,
         "decision": result["decision"],
         "species": result["species"],
         "risk": risk,
+        "deterrence_feedback": feedback,
         "notification": notification,
         "winning_track": result["winning_track"],
         "qualifying_tracks": result["qualifying_tracks"],

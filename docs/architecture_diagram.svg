@@ -1,162 +1,161 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 860" width="1280" height="860" font-family="DejaVu Sans, Arial, sans-serif">
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" font-family="Liberation Sans, DejaVu Sans, Arial, Helvetica, sans-serif">
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9.5 5 L 0 8.5 z" fill="#222222"/>
     </marker>
-    <marker id="arrow-dashed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9.5 5 L 0 8.5 z" fill="#666666"/>
     </marker>
-    <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
-      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.08"/>
-    </filter>
   </defs>
 
-  <!-- Background -->
-  <rect width="1280" height="860" fill="#f8fafc"/>
+  <!-- Beyaz Zemin -->
+  <rect width="1200" height="760" fill="#ffffff"/>
 
-  <!-- Header -->
-  <rect x="24" y="18" width="1232" height="62" rx="10" fill="#0f172a"/>
-  <text x="640" y="46" text-anchor="middle" fill="#ffffff" font-size="20" font-weight="bold">OTONOM VAHSI HAYVAN ALGILAMA VE UYARLANABILIR AKUSTIK CAYDIRMA SISTEMI</text>
-  <text x="640" y="68" text-anchor="middle" fill="#94a3b8" font-size="13">Edge AI Mimarisi (Raspberry Pi 5 Hedefli)  |  C++17 Kenar Cekirdegi  +  PyTorch'suz ONNX Runtime  +  Zamansal Karar &amp; Risk Katmani</text>
+  <!-- Baslik -->
+  <text x="40" y="38" fill="#111111" font-size="18" font-weight="bold">Sistem Mimari Blok Diyagramı</text>
+  <text x="40" y="58" fill="#444444" font-size="12">Otonom Vahşi Hayvan Algılama ve Uyarlanabilir Akustik Caydırma Sistemi (Edge AI — Raspberry Pi 5 Hedefli)</text>
 
-  <!-- Config box (top right badge) -->
-  <rect x="978" y="96" width="278" height="58" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.8" stroke-dasharray="5,3" filter="url(#shadow)"/>
-  <text x="1117" y="120" text-anchor="middle" fill="#854d0e" font-size="13" font-weight="bold">Tek Yapilandirma Kaynagi</text>
-  <text x="1117" y="140" text-anchor="middle" fill="#713f12" font-size="11.5">config/system.json  +  .env (gizli anahtarlar)</text>
+  <!-- Yapilandirma Kutusu (Sag Ust) -->
+  <rect x="910" y="18" width="250" height="44" rx="2" fill="#f7f7f7" stroke="#555555" stroke-width="1.1" stroke-dasharray="5,3"/>
+  <text x="1035" y="37" text-anchor="middle" fill="#111111" font-size="11.5" font-weight="bold">Merkezi Yapılandırma</text>
+  <text x="1035" y="53" text-anchor="middle" fill="#444444" font-size="10.5">config/system.json, .env</text>
 
-  <!-- LAYER 1: C++ EDGE CORE -->
-  <rect x="24" y="96" width="932" height="148" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="2" filter="url(#shadow)"/>
-  <rect x="24" y="96" width="932" height="32" rx="12" fill="#2563eb"/>
-  <rect x="24" y="116" width="932" height="12" fill="#2563eb"/>
-  <text x="42" y="117" fill="#ffffff" font-size="13.5" font-weight="bold">1. C++17 KENAR CEKIRDEGI (caydirma_core)</text>
+  <!-- Yapilandirma -> Katman 1 ve Katman 2 ince kesikli baglanti -->
+  <path d="M 1160 40 L 1180 40 L 1180 420 L 1162 420" fill="none" stroke="#666666" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow-gray)"/>
+  <line x1="1180" y1="148" x2="1162" y2="148" stroke="#666666" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arrow-gray)"/>
 
-  <!-- Edge boxes -->
-  <rect x="44" y="144" width="198" height="84" rx="8" fill="#ffffff" stroke="#3b82f6" stroke-width="1.5"/>
-  <text x="143" y="166" text-anchor="middle" fill="#1e3a8a" font-size="12.5" font-weight="bold">Surekli Yakalama</text>
-  <text x="143" y="185" text-anchor="middle" fill="#334155" font-size="11">V4L2 (/dev/video0) / MP4</text>
-  <text x="143" y="201" text-anchor="middle" fill="#334155" font-size="11">Oran-korumali 640x360</text>
-  <text x="143" y="217" text-anchor="middle" fill="#64748b" font-size="10">frame_source.hpp</text>
+  <!-- ===================================================================== -->
+  <!-- KATMAN 1: C++17 KENAR YAKALAMA CEKIRDEGI                              -->
+  <!-- ===================================================================== -->
+  <rect x="40" y="82" width="1120" height="132" rx="3" fill="#fafafa" stroke="#666666" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <text x="56" y="104" fill="#111111" font-size="12.5" font-weight="bold">1. C++17 Kenar Yakalama Çekirdeği (caydirma_core)</text>
 
-  <line x1="242" y1="186" x2="270" y2="186" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- Kutu 1.1 -->
+  <rect x="64" y="120" width="244" height="76" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="186" y="144" text-anchor="middle" fill="#111111" font-size="12.5" font-weight="bold">Sürekli Kamera / Video</text>
+  <text x="186" y="164" text-anchor="middle" fill="#333333" font-size="11">V4L2 (/dev/video0) veya MP4</text>
+  <text x="186" y="182" text-anchor="middle" fill="#555555" font-size="10.5">Oran korumalı 640×360 ölçekleme</text>
 
-  <rect x="272" y="144" width="194" height="84" rx="8" fill="#ffffff" stroke="#3b82f6" stroke-width="1.5"/>
-  <text x="369" y="166" text-anchor="middle" fill="#1e3a8a" font-size="12.5" font-weight="bold">Ornekleme &amp; On-Isleme</text>
-  <text x="369" y="185" text-anchor="middle" fill="#334155" font-size="11">1 / N kare atlama (N=4)</text>
-  <text x="369" y="201" text-anchor="middle" fill="#334155" font-size="11">CLAHE: Kapali (ablasyon)</text>
-  <text x="369" y="217" text-anchor="middle" fill="#64748b" font-size="10">src/main.cpp</text>
+  <line x1="308" y1="158" x2="338" y2="158" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-  <line x1="466" y1="186" x2="494" y2="186" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- Kutu 1.2 -->
+  <rect x="340" y="120" width="244" height="76" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="462" y="144" text-anchor="middle" fill="#111111" font-size="12.5" font-weight="bold">Kare Örnekleme</text>
+  <text x="462" y="164" text-anchor="middle" fill="#333333" font-size="11">Her 4 karede 1 (1/N atlama)</text>
+  <text x="462" y="182" text-anchor="middle" fill="#555555" font-size="10.5">CLAHE varsayılan kapalı</text>
 
-  <rect x="496" y="144" width="218" height="84" rx="8" fill="#ffffff" stroke="#3b82f6" stroke-width="1.5"/>
-  <text x="605" y="166" text-anchor="middle" fill="#1e3a8a" font-size="12.5" font-weight="bold">Halka Tampon (RAM)</text>
-  <text x="605" y="185" text-anchor="middle" fill="#334155" font-size="11">tmpfs (/dev/shm/edge_ai)</text>
-  <text x="605" y="201" text-anchor="middle" fill="#334155" font-size="11">48 yuva | mono_ms + UTC</text>
-  <text x="605" y="217" text-anchor="middle" fill="#64748b" font-size="10">frame_buffer.hpp</text>
+  <line x1="584" y1="158" x2="614" y2="158" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-  <line x1="714" y1="186" x2="742" y2="186" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- Kutu 1.3 -->
+  <rect x="616" y="120" width="244" height="76" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="738" y="144" text-anchor="middle" fill="#111111" font-size="12.5" font-weight="bold">Halka Tampon (RAM)</text>
+  <text x="738" y="164" text-anchor="middle" fill="#333333" font-size="11">tmpfs (/dev/shm), 48 yuva</text>
+  <text x="738" y="182" text-anchor="middle" fill="#555555" font-size="10.5">Monotonik + ISO-8601 zaman damgası</text>
 
-  <rect x="744" y="144" width="194" height="84" rx="8" fill="#ffffff" stroke="#3b82f6" stroke-width="1.5"/>
-  <text x="841" y="166" text-anchor="middle" fill="#1e3a8a" font-size="12.5" font-weight="bold">Pencere Paketleyici</text>
-  <text x="841" y="185" text-anchor="middle" fill="#334155" font-size="11">Kayan Pencere: 12 kare</text>
-  <text x="841" y="201" text-anchor="middle" fill="#334155" font-size="11">Adim (stride): 6 kare</text>
-  <text x="841" y="217" text-anchor="middle" fill="#64748b" font-size="10">ANALYZE_WINDOW</text>
+  <line x1="860" y1="158" x2="890" y2="158" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-  <!-- IPC Bar -->
-  <rect x="330" y="264" width="620" height="44" rx="22" fill="#e2e8f0" stroke="#475569" stroke-width="1.8"/>
-  <text x="640" y="284" text-anchor="middle" fill="#0f172a" font-size="12.5" font-weight="bold">UNIX Domain Socket IPC  (/tmp/edge_ai.sock)</text>
-  <text x="640" y="300" text-anchor="middle" fill="#475569" font-size="11">4B Big-Endian Uzunluk Onekli JSON  |  Baglanti &amp; Okuma Zaman Asimi (ipc_client.hpp)</text>
+  <!-- Kutu 1.4 -->
+  <rect x="892" y="120" width="244" height="76" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="1014" y="144" text-anchor="middle" fill="#111111" font-size="12.5" font-weight="bold">Kayan Pencere Paketleyici</text>
+  <text x="1014" y="164" text-anchor="middle" fill="#333333" font-size="11">12 karelik analiz penceresi</text>
+  <text x="1014" y="182" text-anchor="middle" fill="#555555" font-size="10.5">6 karelik kayma adımı (stride = 6)</text>
 
-  <line x1="841" y1="228" x2="841" y2="262" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
-  <line x1="640" y1="308" x2="640" y2="334" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- ===================================================================== -->
+  <!-- IPC KOPRUSU                                                           -->
+  <!-- ===================================================================== -->
+  <path d="M 1014 196 L 1014 252 L 862 252" fill="none" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-  <!-- Config dashed links -->
-  <path d="M 978 125 L 958 125" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrow-dashed)"/>
-  <path d="M 1117 154 L 1117 334" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrow-dashed)"/>
+  <rect x="340" y="235" width="520" height="34" rx="2" fill="#efefef" stroke="#222222" stroke-width="1.3"/>
+  <text x="600" y="256" text-anchor="middle" fill="#111111" font-size="11.5" font-weight="bold">UNIX Domain Socket IPC (/tmp/edge_ai.sock) — 4B Uzunluk Önekli JSON</text>
 
-  <!-- LAYER 2: PYTHON INFERENCE & DECISION DAEMON -->
-  <rect x="24" y="336" width="1232" height="316" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2" filter="url(#shadow)"/>
-  <rect x="24" y="336" width="1232" height="32" rx="12" fill="#16a34a"/>
-  <rect x="24" y="356" width="1232" height="12" fill="#16a34a"/>
-  <text x="42" y="357" fill="#ffffff" font-size="13.5" font-weight="bold">2. PYTORCH'SUZ PYTHON CIKARIM, ZAMANSAL KARAR VE RISK SERVISI (acoustic_daemon.py)</text>
+  <path d="M 340 252 L 186 252 L 186 326" fill="none" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-  <!-- Cache -->
-  <rect x="44" y="384" width="236" height="96" rx="8" fill="#ffffff" stroke="#16a34a" stroke-width="1.5"/>
-  <text x="162" y="406" text-anchor="middle" fill="#14532d" font-size="12.5" font-weight="bold">Kayan Pencere Onbellegi</text>
-  <text x="162" y="425" text-anchor="middle" fill="#334155" font-size="11">Anahtar: (seq, ts_mono_ms)</text>
-  <text x="162" y="442" text-anchor="middle" fill="#334155" font-size="11">Ort. 6/12 kare onbellekten</text>
-  <text x="162" y="459" text-anchor="middle" fill="#15803d" font-size="11" font-weight="bold">~2x Cikarim Hizlanmasi</text>
+  <!-- ===================================================================== -->
+  <!-- KATMAN 2: PYTHON CIKARIM, KARAR VE RISK SERVISI                       -->
+  <!-- ===================================================================== -->
+  <rect x="40" y="288" width="1120" height="278" rx="3" fill="#fafafa" stroke="#666666" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <text x="56" y="310" fill="#111111" font-size="12.5" font-weight="bold">2. Python Çıkarım, Karar ve Risk Servisi (acoustic_daemon.py — PyTorch'suz, ONNX Runtime)</text>
 
-  <line x1="280" y1="432" x2="314" y2="432" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- Kutu 2.1: Pencere Onbellegi -->
+  <rect x="64" y="328" width="244" height="102" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="186" y="355" text-anchor="middle" fill="#111111" font-size="12.5" font-weight="bold">Kayan Pencere Önbelleği</text>
+  <text x="186" y="376" text-anchor="middle" fill="#333333" font-size="11">Örtüşen 6/12 kareyi tekrar işlemez</text>
+  <text x="186" y="395" text-anchor="middle" fill="#111111" font-size="11" font-weight="bold">Çıkarımda ~2× hızlanma</text>
+  <text x="186" y="414" text-anchor="middle" fill="#555555" font-size="10">(kare_no, zaman_damgası)</text>
 
-  <!-- Dual ONNX Box -->
-  <rect x="316" y="380" width="548" height="118" rx="10" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
-  <text x="590" y="399" text-anchor="middle" fill="#14532d" font-size="12" font-weight="bold">Cift ONNX Runtime Cikarimi  (numpy + OpenCV + onnxruntime | FP32 / FP16 / INT8)</text>
+  <line x1="308" y1="379" x2="344" y2="379" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-  <rect x="330" y="408" width="286" height="80" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.4"/>
-  <text x="473" y="426" text-anchor="middle" fill="#14532d" font-size="12" font-weight="bold">Ozel 4-Sinifli YOLOv8n</text>
-  <text x="473" y="443" text-anchor="middle" fill="#334155" font-size="10.5">Sus scrofa | Vulpes vulpes | Diger | Ciftlik</text>
-  <text x="473" y="459" text-anchor="middle" fill="#b91c1c" font-size="10.5" font-weight="bold">+ Secici ROI Dogrulama (4/7 -&gt; 7/7)</text>
-  <text x="473" y="476" text-anchor="middle" fill="#64748b" font-size="10">Sinif-bazli NMS + Cift-Sinif Tekillestirme</text>
+  <!-- Alt Grup: Cift ONNX Cikarimi -->
+  <rect x="346" y="324" width="790" height="110" rx="2" fill="#f2f4f7" stroke="#444444" stroke-width="1.2"/>
+  <text x="362" y="343" fill="#111111" font-size="11.5" font-weight="bold">Çift ONNX Runtime Çıkarımı (FP32 / FP16 / INT8, Sınıf Bazlı NMS)</text>
 
-  <rect x="630" y="408" width="220" height="80" rx="7" fill="#ffffff" stroke="#16a34a" stroke-width="1.4"/>
-  <text x="740" y="428" text-anchor="middle" fill="#14532d" font-size="12" font-weight="bold">COCO YOLOv8n Filtresi</text>
-  <text x="740" y="447" text-anchor="middle" fill="#334155" font-size="10.5">Insan / Arac Guvenlik Kalkan</text>
-  <text x="740" y="464" text-anchor="middle" fill="#334155" font-size="10.5">(person, car, truck, bus...)</text>
-  <text x="740" y="480" text-anchor="middle" fill="#64748b" font-size="10">yolov8n_coco.onnx</text>
+  <!-- Alt Kutu 2.2a -->
+  <rect x="362" y="353" width="448" height="70" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="586" y="374" text-anchor="middle" fill="#111111" font-size="12" font-weight="bold">Özel 4 Sınıflı YOLOv8n + Seçici ROI Doğrulama</text>
+  <text x="586" y="393" text-anchor="middle" fill="#333333" font-size="11">Yaban Domuzu, Kızıl Tilki, Diğer Yaban Hayatı, Çiftlik Hayvanı</text>
+  <text x="586" y="410" text-anchor="middle" fill="#555555" font-size="10.5">Belirsiz kutularda kırpma doğrulama (çoklu sahnede 4/7 → 7/7)</text>
 
-  <line x1="864" y1="439" x2="896" y2="439" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- Alt Kutu 2.2b -->
+  <rect x="826" y="353" width="294" height="70" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="973" y="374" text-anchor="middle" fill="#111111" font-size="12" font-weight="bold">COCO YOLOv8n Güvenlik Filtresi</text>
+  <text x="973" y="393" text-anchor="middle" fill="#333333" font-size="11">İnsan ve araç tespiti</text>
+  <text x="973" y="410" text-anchor="middle" fill="#555555" font-size="10.5">(person, car, truck, bus, bicycle…)</text>
 
-  <!-- Temporal Decision Layer -->
-  <rect x="898" y="384" width="338" height="114" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="2"/>
-  <text x="1067" y="406" text-anchor="middle" fill="#115e59" font-size="12.5" font-weight="bold">Zamansal Karar Katmani</text>
-  <text x="1067" y="424" text-anchor="middle" fill="#334155" font-size="11">Kaynak-bazli IoU Iz Eslestirme (Tracklet)</text>
-  <text x="1067" y="441" text-anchor="middle" fill="#334155" font-size="11">Skor = ort_guven x kalicilik (min_hits=4)</text>
-  <text x="1067" y="458" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="bold">Oncelik: Insan/Arac &gt; Ciftlik &gt; Yaban</text>
-  <text x="1067" y="476" text-anchor="middle" fill="#64748b" font-size="10">scripts/temporal_decision.py</text>
+  <!-- Baglanti: Cift ONNX -> Zamansal Karar -->
+  <path d="M 741 434 L 741 449 L 324 449 L 324 463" fill="none" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-  <!-- Arrow Temporal -> Risk -->
-  <path d="M 1067 498 L 1067 522 L 640 522 L 640 532" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- Kutu 2.3: Zamansal Karar Katmani -->
+  <rect x="64" y="465" width="520" height="84" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="324" y="488" text-anchor="middle" fill="#111111" font-size="12.5" font-weight="bold">Zamansal Karar Katmanı (YOLO Hattına Müdahale)</text>
+  <text x="324" y="508" text-anchor="middle" fill="#333333" font-size="11">Kareler arası IoU iz eşleştirme — Skor = ort. güven × kalıcılık (min_hits = 4)</text>
+  <text x="324" y="527" text-anchor="middle" fill="#111111" font-size="11" font-weight="bold">Öncelik: İnsan / Araç  &gt;  Çiftlik Hayvanı  &gt;  Yaban Hayatı</text>
+  <text x="324" y="542" text-anchor="middle" fill="#555555" font-size="10">Tek kare hatalı pozitiflerini pencere birikimiyle eler</text>
 
-  <!-- Risk Scoring Layer -->
-  <rect x="180" y="534" width="920" height="102" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
-  <text x="640" y="556" text-anchor="middle" fill="#9a3412" font-size="13" font-weight="bold">Tehdit / Risk Skorlama Katmani  (0 - 100  |  NONE / LOW / MEDIUM / HIGH / CRITICAL)</text>
-  <text x="640" y="576" text-anchor="middle" fill="#334155" font-size="11.5">Tur Agirligi (40)  +  Kanit Gucu (25)  +  Grup Sayisi (15)  +  Yakinlik / Kutu Alani (10)  +  Gece / Alacakaranlik (10)</text>
-  <text x="640" y="596" text-anchor="middle" fill="#c2410c" font-size="11" font-weight="bold">Ozel Kurallar:  Suru + Yirtici/Domuz -&gt; Ses Bastirilir + CRITICAL Acil Bildirim  |  Diger Yaban Hayati -&gt; Riske Bagli Caydirma (&gt;=65)</text>
-  <text x="640" y="616" text-anchor="middle" fill="#64748b" font-size="10.5">scripts/risk_scorer.py</text>
+  <line x1="584" y1="507" x2="614" y2="507" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-  <!-- Arrows Layer 2 -> Layer 3 -->
-  <line x1="270" y1="636" x2="270" y2="690" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
-  <line x1="640" y1="636" x2="640" y2="690" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
-  <line x1="1010" y1="636" x2="1010" y2="690" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <!-- Kutu 2.4: Tehdit / Risk Skorlama -->
+  <rect x="616" y="465" width="520" height="84" rx="2" fill="#f2f4f7" stroke="#111111" stroke-width="1.5"/>
+  <text x="876" y="488" text-anchor="middle" fill="#111111" font-size="12.5" font-weight="bold">Tehdit ve Risk Skorlama Katmanı (0 – 100)</text>
+  <text x="876" y="508" text-anchor="middle" fill="#333333" font-size="11">Tür (40) + Kanıt (25) + Grup (15) + Yakınlık (10) + Saat (10)</text>
+  <text x="876" y="527" text-anchor="middle" fill="#111111" font-size="11" font-weight="bold">Sürü yakınında hedef tür: ses bastırılır, KRİTİK bildirim (≥ 85)</text>
+  <text x="876" y="542" text-anchor="middle" fill="#555555" font-size="10">Diğer yaban hayatı için riske bağlı caydırma eşiği (≥ 65)</text>
 
-  <text x="278" y="676" fill="#991b1b" font-size="10.5" font-weight="bold">should_deter = True</text>
-  <text x="648" y="676" fill="#1e40af" font-size="10.5" font-weight="bold">should_notify = True</text>
-  <text x="1018" y="676" fill="#334155" font-size="10.5" font-weight="bold">her pencere</text>
+  <!-- ===================================================================== -->
+  <!-- KATMAN 2 -> KATMAN 3 DALLANMA                                         -->
+  <!-- ===================================================================== -->
+  <line x1="876" y1="549" x2="876" y2="588" stroke="#222222" stroke-width="1.4"/>
+  <line x1="236" y1="588" x2="964" y2="588" stroke="#222222" stroke-width="1.4"/>
+  <line x1="236" y1="588" x2="236" y2="626" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="600" y1="588" x2="600" y2="626" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="964" y1="588" x2="964" y2="626" stroke="#222222" stroke-width="1.4" marker-end="url(#arrow)"/>
 
-  <!-- LAYER 3: ACTION & OUTPUTS -->
-  <rect x="24" y="692" width="1232" height="146" rx="12" fill="#faf5ff" stroke="#7c3aed" stroke-width="2" filter="url(#shadow)"/>
-  <rect x="24" y="692" width="1232" height="30" rx="12" fill="#7c3aed"/>
-  <rect x="24" y="710" width="1232" height="12" fill="#7c3aed"/>
-  <text x="42" y="712" fill="#ffffff" font-size="13.5" font-weight="bold">3. UYARLANABILIR AKSIYON, BILDIRIM VE GORSELLEME KATMANI</text>
+  <!-- Sade ok etiketleri -->
+  <text x="245" y="611" fill="#333333" font-size="10.5" font-style="italic">Caydırma gerekli</text>
+  <text x="609" y="611" fill="#333333" font-size="10.5" font-style="italic">Risk ≥ eşik / kritik</text>
+  <text x="973" y="611" fill="#333333" font-size="10.5" font-style="italic">Her pencere</text>
 
-  <!-- Action 1 -->
-  <rect x="44" y="736" width="380" height="86" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="1.6"/>
-  <text x="234" y="757" text-anchor="middle" fill="#991b1b" font-size="12.5" font-weight="bold">Akustik Caydirma Denetleyicisi</text>
-  <text x="234" y="775" text-anchor="middle" fill="#334155" font-size="11">Aliskanlik karsiti dizilim (tekrarsiz, en az calinan)</text>
-  <text x="234" y="792" text-anchor="middle" fill="#334155" font-size="11">10 sn cooldown | USB Hoparlor (pygame.mixer)</text>
-  <text x="234" y="809" text-anchor="middle" fill="#64748b" font-size="10">Insan veya Ciftlik Hayvani varken ASLA CALMAZ</text>
+  <!-- ===================================================================== -->
+  <!-- KATMAN 3: AKSIYON, BILDIRIM VE CIKTI KATMANI                          -->
+  <!-- ===================================================================== -->
+  <rect x="40" y="628" width="1120" height="112" rx="3" fill="#fafafa" stroke="#666666" stroke-width="1.2" stroke-dasharray="6,4"/>
+  <text x="56" y="650" fill="#111111" font-size="12.5" font-weight="bold">3. Aksiyon, Bildirim ve Çıktı Katmanı</text>
 
-  <!-- Action 2 -->
-  <rect x="450" y="736" width="380" height="86" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
-  <text x="640" y="757" text-anchor="middle" fill="#1e3a8a" font-size="12.5" font-weight="bold">Asenkron Ciftci Bildirimi</text>
-  <text x="640" y="775" text-anchor="middle" fill="#334155" font-size="11">WhatsApp Cloud API / Telegram Bot (arka plan thread)</text>
-  <text x="640" y="792" text-anchor="middle" fill="#334155" font-size="11">Fotograf + Risk Skoru + Tur + ISO-8601 Zaman</text>
-  <text x="640" y="809" text-anchor="middle" fill="#64748b" font-size="10">Yerel olay gunlugu: data/alerts.jsonl (notifier.py)</text>
+  <!-- Kutu 3.1 -->
+  <rect x="64" y="662" width="344" height="64" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="236" y="683" text-anchor="middle" fill="#111111" font-size="12" font-weight="bold">Kapalı Döngü Akustik Caydırma</text>
+  <text x="236" y="701" text-anchor="middle" fill="#333333" font-size="10.8">Uyarlanabilir ses havuzu · etkinlik / eskalasyon</text>
+  <text x="236" y="717" text-anchor="middle" fill="#555555" font-size="10">İnsan veya çiftlik hayvanı varken ses çalmaz</text>
 
-  <!-- Action 3 -->
-  <rect x="856" y="736" width="380" height="86" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
-  <text x="1046" y="757" text-anchor="middle" fill="#5b21b6" font-size="12.5" font-weight="bold">Gorsel Cikti ve Juri Demo HUD</text>
-  <text x="1046" y="775" text-anchor="middle" fill="#334155" font-size="11">Kutulu cikti: data/detection_result.jpg</text>
-  <text x="1046" y="792" text-anchor="middle" fill="#334155" font-size="11">Canli HUD + 'r' tusuyla anlik ROI ablasyonu</text>
-  <text x="1046" y="809" text-anchor="middle" fill="#64748b" font-size="10">scripts/live_demo.py  |  scripts/validate_decisions.py</text>
+  <!-- Kutu 3.2 -->
+  <rect x="428" y="662" width="344" height="64" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="600" y="683" text-anchor="middle" fill="#111111" font-size="12" font-weight="bold">Asenkron Bildirim ve SQLite Kaydı</text>
+  <text x="600" y="701" text-anchor="middle" fill="#333333" font-size="10.8">Telegram / WhatsApp · teslimat + message_id</text>
+  <text x="600" y="717" text-anchor="middle" fill="#555555" font-size="10">data/events.db + arşiv fotoğrafı (alert_snapshots)</text>
+
+  <!-- Kutu 3.3 -->
+  <rect x="792" y="662" width="344" height="64" rx="2" fill="#ffffff" stroke="#222222" stroke-width="1.3"/>
+  <text x="964" y="683" text-anchor="middle" fill="#111111" font-size="12" font-weight="bold">Görsel Çıktı ve Olay Analitiği</text>
+  <text x="964" y="701" text-anchor="middle" fill="#333333" font-size="10.8">Canlı HUD (live_demo.py) · HTML/CSV rapor</text>
+  <text x="964" y="717" text-anchor="middle" fill="#555555" font-size="10">scripts/event_report.py · data/alerts.jsonl</text>
 </svg>

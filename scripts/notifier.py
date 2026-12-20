@@ -1,15 +1,17 @@
 """
-Asenkron Bildirim Modulu (WhatsApp Cloud API / Telegram Bot API + Yerel Olay Gunlugu).
+Asenkron Bildirim Modulu (Telegram Bot API / WhatsApp Cloud API + SQLite + JSONL).
 
 Ek ucuncu parti paket gerektirmez (yalnizca Python standart kutuphanesi:
-urllib, threading, json). Raspberry Pi 5 tasinabilirligini korur.
+urllib, threading, json, sqlite3). Raspberry Pi 5 tasinabilirligini korur.
 
 - Tum gizli anahtarlar ortam degiskenlerinden veya proje kokundeki `.env`
   dosyasindan okunur (Git'e ASLA islenmez).
 - Ag istekleri arka plan is parcaciginda (daemon thread) calisir; ONNX
   cikarim dongusunu bloklamaz.
-- Her bildirim, uzak kanal yapilandirilmamis olsa bile `data/alerts.jsonl`
-  dosyasina yapilandirilmis JSONL olarak kaydedilir.
+- Her bildirim icin olay fotografi `data/alert_snapshots/` altina kalici
+  arsivlenir; teslimat durumu (SENT / FAILED / LOCAL_ONLY), HTTP kodu ve
+  uzak mesaj kimligi (Telegram message_id / WhatsApp id) `data/events.db`
+  SQLite veritabanina ve `data/alerts.jsonl` dosyasina kaydedilir.
 """
 import json
 import os
@@ -19,6 +21,8 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timezone
+
+from event_store import EventStore
 
 
 def load_dotenv(path=".env"):
@@ -90,12 +94,12 @@ DECISION_TR = {
 }
 
 ACOUSTIC_REASON_TR = {
-    "livestock_suppressed":           "çiftlik hayvanı koruması",
-    "false_alarm_suppressed":         "insan/araç güvenliği",
-    "cooldown":                       "bekleme süresi (cooldown)",
-    "risk_below_deterrence_threshold":"risk eşiği altı",
-    "audio_device_unavailable":       "ses cihazı hazır değil",
-    "no_target":                      "hedef yok",
+    "livestock_suppressed":            "çiftlik hayvanı koruması",
+    "false_alarm_suppressed":          "insan/araç güvenliği",
+    "cooldown":                        "bekleme süresi (cooldown)",
+    "risk_below_deterrence_threshold": "risk eşiği altı",
+    "audio_device_unavailable":        "ses cihazı hazır değil",
+    "no_target":                       "hedef yok",
 }
 
 
@@ -139,8 +143,9 @@ def _summarize_detected_species(decision_result):
     return SPECIES_TR.get(sp, sp or "Bilinmiyor")
 
 
-def format_alert_message(decision_result, risk, acoustic_action, ts_wall=None):
-    """Ciftciye gonderilecek okunakli Turkce uyari metni (WhatsApp / Telegram)."""
+def format_alert_message(decision_result, risk, acoustic_action, ts_wall=None,
+                         deterrence_feedback=None):
+    """Ciftciye gonderilecek sade, emojisiz, okunakli Turkce uyari metni."""
     level_tr = LEVEL_TR.get(risk["level"], risk["level"])
     decision_tr = DECISION_TR.get(decision_result["decision"], decision_result["decision"])
     species_list = _summarize_detected_species(decision_result)
@@ -163,19 +168,27 @@ def format_alert_message(decision_result, risk, acoustic_action, ts_wall=None):
     ]
     if risk.get("scenario") == "herd_under_threat":
         lines.append("Not: Sürü yakınında hedef yaban hayvanı tespit edildi; ses bastırıldı, kontrol önerilir.")
+    elif deterrence_feedback and deterrence_feedback.get("status") == "ESCALATION":
+        lines.append("Not: Hayvan caydırıcı sese rağmen tarlada kalmaya devam ediyor; alternatif sese geçildi.")
     return "\n".join(lines)
 
 
 class AlertNotifier:
-    def __init__(self, cfg=None, dotenv_path=".env"):
+    def __init__(self, cfg=None, dotenv_path=".env", event_store=None):
         load_dotenv(dotenv_path)
         cfg = cfg or {}
         self.enabled = bool(cfg.get("enabled", True))
         self.channel = str(cfg.get("channel", "auto")).lower()
         self.cooldown = float(cfg.get("cooldown_seconds", 30.0))
         self.log_path = cfg.get("log_path", "data/alerts.jsonl")
+        self.db_path = cfg.get("db_path", "data/events.db")
+        self.snapshots_dir = cfg.get("snapshots_dir", "data/alert_snapshots")
         self.timeout_s = float(cfg.get("http_timeout_seconds", 8.0))
         self.async_dispatch = bool(cfg.get("async_dispatch", True))
+
+        self.store = event_store if event_store is not None else EventStore(
+            db_path=self.db_path, snapshots_dir=self.snapshots_dir
+        )
 
         self.tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         self.tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
@@ -200,6 +213,8 @@ class AlertNotifier:
         return "local_log"
 
     def _append_local_log(self, record):
+        if not self.log_path:
+            return
         parent = os.path.dirname(self.log_path)
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -223,7 +238,15 @@ class AlertNotifier:
                 url, data=payload, headers={"Content-Type": "application/json"}
             )
         with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-            return resp.status
+            raw = resp.read().decode("utf-8", errors="replace")
+            msg_id = None
+            try:
+                msg_id = str(json.loads(raw).get("result", {}).get("message_id"))
+                if msg_id == "None":
+                    msg_id = None
+            except Exception:
+                pass
+            return resp.status, msg_id
 
     def _send_whatsapp(self, text, image_path):
         headers_auth = {"Authorization": f"Bearer {self.wa_token}"}
@@ -262,30 +285,43 @@ class AlertNotifier:
             headers={**headers_auth, "Content-Type": "application/json"},
         )
         with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-            return resp.status
+            raw = resp.read().decode("utf-8", errors="replace")
+            msg_id = None
+            try:
+                msgs = json.loads(raw).get("messages") or []
+                if msgs:
+                    msg_id = str(msgs[0].get("id"))
+            except Exception:
+                pass
+            return resp.status, msg_id
 
-    def _dispatch_remote(self, channel, text, image_path):
+    def _dispatch_remote(self, row_id, channel, text, image_path):
         try:
             if channel == "telegram":
-                status = self._send_telegram(text, image_path)
+                status, msg_id = self._send_telegram(text, image_path)
             elif channel == "whatsapp":
-                status = self._send_whatsapp(text, image_path)
+                status, msg_id = self._send_whatsapp(text, image_path)
             else:
                 return
-            print(f"[NOTIFIER] {channel} bildirimi gonderildi (HTTP {status}).")
+            self.store.update_delivery(
+                row_id, status="SENT", http_status=status, remote_message_id=msg_id
+            )
+            print(f"[NOTIFIER] {channel} bildirimi gonderildi (HTTP {status}, msg_id={msg_id}).")
         except Exception as exc:
+            self.store.update_delivery(row_id, status="FAILED", error_msg=str(exc))
             print(f"[NOTIFIER] {channel} gonderim hatasi: {exc}")
 
     def notify(self, decision_result, risk, acoustic_action,
-               image_path="data/detection_result.jpg", ts_wall=None):
-        """Risk katmani should_notify=True donerse bildirimi kaydeder ve gonderir."""
+               image_path="data/detection_result.jpg", ts_wall=None,
+               deterrence_feedback=None, force=False):
+        """Risk katmani should_notify=True donerse bildirimi SQLite+JSONL kaydeder ve gonderir."""
         if not self.enabled:
             return {"sent": False, "channel": self.active_channel, "reason": "disabled"}
-        if not risk.get("should_notify", False):
+        if not force and not risk.get("should_notify", False):
             return {"sent": False, "channel": self.active_channel, "reason": "risk_below_threshold"}
 
         now = time.monotonic()
-        if self.last_sent_at is not None and (now - self.last_sent_at) < self.cooldown:
+        if not force and self.last_sent_at is not None and (now - self.last_sent_at) < self.cooldown:
             return {
                 "sent": False,
                 "channel": self.active_channel,
@@ -294,16 +330,50 @@ class AlertNotifier:
             }
 
         self.last_sent_at = now
-        message = format_alert_message(decision_result, risk, acoustic_action, ts_wall=ts_wall)
+        ts = ts_wall or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        species = decision_result.get("species")
+        if not species:
+            wt = decision_result.get("winning_track") or {}
+            species = wt.get("species")
+
+        # Kalici fotograf arsivi (detection_result.jpg uzerine yazilmadan once)
+        snapshot = self.store.archive_snapshot(image_path, species=species, ts_wall=ts)
+        send_img = snapshot or image_path
+
+        message = format_alert_message(
+            decision_result, risk, acoustic_action,
+            ts_wall=ts, deterrence_feedback=deterrence_feedback,
+        )
+        fb_status = (deterrence_feedback or {}).get("status")
+        init_status = "PENDING" if self.active_channel in ("telegram", "whatsapp") else "LOCAL_ONLY"
+
+        row_id = self.store.insert_notification(
+            ts_wall=ts,
+            channel=self.active_channel,
+            status=init_status,
+            decision=decision_result["decision"],
+            species=species,
+            risk_score=risk["score"],
+            risk_level=risk["level"],
+            scenario=risk["scenario"],
+            sound_played=acoustic_action.get("sound") if acoustic_action.get("played") else None,
+            deterrence_feedback=fb_status,
+            snapshot_path=snapshot,
+            message_text=message,
+        )
+
         record = {
-            "ts_wall": ts_wall or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "event_id": row_id,
+            "ts_wall": ts,
             "channel": self.active_channel,
+            "status": init_status,
             "decision": decision_result["decision"],
-            "species": decision_result.get("species"),
+            "species": species,
             "risk_score": risk["score"],
             "risk_level": risk["level"],
             "scenario": risk["scenario"],
-            "image_path": image_path,
+            "deterrence_feedback": fb_status,
+            "snapshot_path": snapshot,
             "message": message,
         }
         self._append_local_log(record)
@@ -312,16 +382,19 @@ class AlertNotifier:
             if self.async_dispatch:
                 t = threading.Thread(
                     target=self._dispatch_remote,
-                    args=(self.active_channel, message, image_path),
+                    args=(row_id, self.active_channel, message, send_img),
                     daemon=True,
                 )
                 t.start()
             else:
-                self._dispatch_remote(self.active_channel, message, image_path)
+                self._dispatch_remote(row_id, self.active_channel, message, send_img)
 
         return {
             "sent": True,
+            "event_id": row_id,
             "channel": self.active_channel,
+            "db_path": self.db_path,
+            "snapshot_path": snapshot,
             "logged_to": self.log_path,
             "async": self.async_dispatch and self.active_channel != "local_log",
         }
